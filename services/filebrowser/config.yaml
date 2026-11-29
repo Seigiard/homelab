@@ -1,34 +1,49 @@
-server:
+http:
   port: 80
+
+server:
+  database:
+    path: /home/filebrowser/data/database.sqlite
+    # One-time BoltDB → SQLite import from the v1 database. Remove after the first v2 start.
+    migrateFrom: /home/filebrowser/data/database.db.old
   sources:
     - path: /srv/public
       name: "Public Files"
       config:
         defaultEnabled: true
+        defaultPermissions:
+          view: true
+          download: true
+          create: true
+          modify: true
+          delete: true
     - path: /srv/users
       name: "My Files"
       config:
         defaultEnabled: true
         createUserDir: true
+        defaultPermissions:
+          view: true
+          download: true
+          create: true
+          modify: true
+          delete: true
 
 userDefaults:
   account:
     permissions:
       admin: false
       api: false
-      create: true
-      modify: true
-      delete: true
       share: true
-      download: true
       realtime: false
 
 auth:
-  adminUsername: admin
   methods:
     proxy:
       enabled: true
+      # groupsClaim stays unset: Authelia sends Remote-Groups, and with an empty
+      # adminGroup syncing it would revoke admin on every external login.
       header: "Remote-User"
-      createUser: true
     password:
       enabled: false
+      adminUsername: admin
