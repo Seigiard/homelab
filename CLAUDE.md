@@ -121,6 +121,7 @@ Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
 
 **Временный обход клиента yt-dlp** (с 2026-08-18): compose форсит `player_client` через `YOUTUBE_YT_DLP_GET_URL_EXTRA_ARGS`. Причина и условие удаления — комментарий рядом в `services/ytpod/docker-compose.yml`.
 
+- **`ffmpeg` в контейнере — обёртка** `services/ytpod/ffmpeg-ranged.py`, смонтированная в `/usr/local/bin/ffmpeg`; причина — в её docstring. Эпизод снова качается на ~50 КБ/с вместо 1–2 МБ/с → обёртка не подхватилась или YouTube сменил схему URL.
 - Симптом возврата: 520 через Cloudflare, 403 на `googlevideo.com` в `docker logs ytpod`.
 - vod2pod кэширует stream URL в Redis → после смены клиента `docker exec ytpod-redis redis-cli FLUSHALL`.
 - Подбор живого клиента: `docker exec ytpod yt-dlp -q -f bestaudio --get-url --extractor-args "youtube:player_client=<клиент>" <video-url>`, затем curl полученного URL.

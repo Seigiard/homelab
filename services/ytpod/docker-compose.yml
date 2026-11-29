@@ -25,6 +25,11 @@ services:
       # visionos и web_embedded. Убрать, когда фикс dae52d8 попадёт
       # в стабильный yt-dlp и в образ beta.
       - YOUTUBE_YT_DLP_GET_URL_EXTRA_ARGS=["--extractor-args","youtube:player_client=visionos,web_embedded"]
+    volumes:
+      # Обёртка перекрывает ffmpeg в PATH (/usr/local/bin раньше /usr/bin):
+      # без неё YouTube душит поток до ~2x скорости проигрывания и офлайн-
+      # загрузка эпизода идёт часами. Подробности — в самом файле.
+      - ./ffmpeg-ranged.py:/usr/local/bin/ffmpeg:ro
     deploy:
       resources:
         limits:
