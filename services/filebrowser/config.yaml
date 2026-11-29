@@ -4,8 +4,6 @@ http:
 server:
   database:
     path: /home/filebrowser/data/database.sqlite
-    # One-time BoltDB → SQLite import from the v1 database. Remove after the first v2 start.
-    migrateFrom: /home/filebrowser/data/database.db.old
   sources:
     - path: /srv/public
       name: "Public Files"
