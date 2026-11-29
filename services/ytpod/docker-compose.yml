@@ -19,12 +19,6 @@ services:
       # Опционально: YouTube Data API v3 ключ. Без него фиды ограничены
       # ~15 элементами и нет аватарок каналов. Задать в .env как YT_API_KEY.
       - YT_API_KEY=${YT_API_KEY:-}
-      # ВРЕМЕННО (2026-08-18): YouTube сломал дефолтный клиент android_vr
-      # (403 на все stream URL, yt-dlp/yt-dlp#17456), клиент android — SABR-only
-      # без прямых URL (yt-dlp#12482). Рабочие клиенты проверены curl'ом:
-      # visionos и web_embedded. Убрать, когда фикс dae52d8 попадёт
-      # в стабильный yt-dlp и в образ beta.
-      - YOUTUBE_YT_DLP_GET_URL_EXTRA_ARGS=["--extractor-args","youtube:player_client=visionos,web_embedded"]
     volumes:
       # Обёртка перекрывает ffmpeg в PATH (/usr/local/bin раньше /usr/bin):
       # без неё YouTube душит поток до ~2x скорости проигрывания и офлайн-

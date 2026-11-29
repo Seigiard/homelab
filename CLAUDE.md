@@ -119,7 +119,7 @@ Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
 
 <important if="you are debugging ytpod, or YouTube playback returns 403 or 520">
 
-**Временный обход клиента yt-dlp** (с 2026-08-18): compose форсит `player_client` через `YOUTUBE_YT_DLP_GET_URL_EXTRA_ARGS`. Причина и условие удаления — комментарий рядом в `services/ytpod/docker-compose.yml`.
+**YouTube ломает клиент yt-dlp по умолчанию** (последний раз 2026-08-18, `android_vr`, yt-dlp#17456). Сначала `rebuild.sh ytpod` — образ `beta` приносит свежий yt-dlp. Не помогло → временно задать клиент в compose: `YOUTUBE_YT_DLP_GET_URL_EXTRA_ARGS=["--extractor-args","youtube:player_client=<клиент>"]`, и убрать, когда фикс дойдёт до образа.
 
 - **`ffmpeg` в контейнере — обёртка** `services/ytpod/ffmpeg-ranged.py`, смонтированная в `/usr/local/bin/ffmpeg`; причина — в её docstring. Эпизод снова качается на ~50 КБ/с вместо 1–2 МБ/с → обёртка не подхватилась или YouTube сменил схему URL.
 - Симптом возврата: 520 через Cloudflare, 403 на `googlevideo.com` в `docker logs ytpod`.
