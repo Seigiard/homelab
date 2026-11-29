@@ -4,11 +4,15 @@
 # Cf-Connecting-Ip equals the public IP of this server only for home clients.
 # Sec-Fetch-Dest limits the redirect to page loads: native players, feed clients
 # and API calls do not send it, and they may not survive an HTTPS-to-HTTP hop.
+# HOME_REDIRECT_DOWNLOADS is the exception for vod2pod episode downloads
+# (/transcode_media/): a podcast app sends no Sec-Fetch-Dest, and a two-hour
+# episode through the uplink takes minutes where the LAN takes seconds.
 
 set -eu
 
 file=$HOME_REDIRECT_FILE
 services=$HOME_REDIRECT_SERVICES
+downloads=${HOME_REDIRECT_DOWNLOADS:-}
 domain_regex=$(printf '%s' "$EXTERNAL_DOMAIN" | sed 's/\./\\./g')
 
 ip=$(wget -qO- --timeout 20 https://www.cloudflare.com/cdn-cgi/trace | sed -n 's/^ip=//p')
@@ -17,6 +21,20 @@ ip=$(wget -qO- --timeout 20 https://www.cloudflare.com/cdn-cgi/trace | sed -n 's
 if ! printf '%s\n' "$ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
     printf 'No IPv4 address in the Cloudflare trace response; rule unchanged.\n' >&2
     exit 1
+fi
+
+downloads_router=""
+if [ -n "$downloads" ]; then
+    downloads_router="    home-redirect-downloads:
+      rule: 'HostRegexp(\`^(${downloads})\\.${domain_regex}\$\`) && PathPrefix(\`/transcode_media/\`) && Header(\`Cf-Connecting-Ip\`, \`${ip}\`)'
+      priority: 1000
+      entryPoints:
+        - websecure
+      middlewares:
+        - home-redirect
+      service: noop@internal
+      tls:
+        certResolver: cloudflare"
 fi
 
 cat >"$file.tmp" <<EOF
@@ -33,6 +51,7 @@ http:
       service: noop@internal
       tls:
         certResolver: cloudflare
+${downloads_router}
   middlewares:
     home-redirect:
       redirectRegex:

@@ -69,6 +69,8 @@ services:
       - HOME_REDIRECT_FILE=/dynamic/home-redirect.yml
       # Regex alternatives, e.g. stash|movies. Add only services used in a browser.
       - HOME_REDIRECT_SERVICES=stash
+      # vod2pod services whose episode downloads (/transcode_media/) go to the LAN host.
+      - HOME_REDIRECT_DOWNLOADS=ytpod
       - EXTERNAL_DOMAIN=${EXTERNAL_DOMAIN:-1218217.xyz}
       - LOCAL_DOMAIN=${LOCAL_DOMAIN:-home.local}
     volumes:
