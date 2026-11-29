@@ -7,12 +7,15 @@
 # HOME_REDIRECT_DOWNLOADS is the exception for vod2pod episode downloads
 # (/transcode_media/): a podcast app sends no Sec-Fetch-Dest, and a two-hour
 # episode through the uplink takes minutes where the LAN takes seconds.
+# These go to HOME_REDIRECT_DOWNLOADS_HOST, the LAN IP, because Android apps
+# do not resolve .local names. The service needs a router for that Host.
 
 set -eu
 
 file=$HOME_REDIRECT_FILE
 services=$HOME_REDIRECT_SERVICES
 downloads=${HOME_REDIRECT_DOWNLOADS:-}
+downloads_host=${HOME_REDIRECT_DOWNLOADS_HOST:-}
 domain_regex=$(printf '%s' "$EXTERNAL_DOMAIN" | sed 's/\./\\./g')
 
 ip=$(wget -qO- --timeout 20 https://www.cloudflare.com/cdn-cgi/trace | sed -n 's/^ip=//p')
@@ -24,14 +27,19 @@ if ! printf '%s\n' "$ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
 fi
 
 downloads_router=""
-if [ -n "$downloads" ]; then
+downloads_middleware=""
+if [ -n "$downloads" ] && [ -n "$downloads_host" ]; then
+    downloads_middleware="    home-redirect-downloads:
+      redirectRegex:
+        regex: '^https?://[^/]+/(.*)\$'
+        replacement: 'http://${downloads_host}/\${1}'"
     downloads_router="    home-redirect-downloads:
       rule: 'HostRegexp(\`^(${downloads})\\.${domain_regex}\$\`) && PathPrefix(\`/transcode_media/\`) && Header(\`Cf-Connecting-Ip\`, \`${ip}\`)'
       priority: 1000
       entryPoints:
         - websecure
       middlewares:
-        - home-redirect
+        - home-redirect-downloads
       service: noop@internal
       tls:
         certResolver: cloudflare"
@@ -57,6 +65,7 @@ ${downloads_router}
       redirectRegex:
         regex: '^https?://([^.]+)\.${domain_regex}/(.*)$'
         replacement: 'http://\${1}.${LOCAL_DOMAIN}/\${2}'
+${downloads_middleware}
 EOF
 
 # The rename is atomic, so the Traefik file watcher never reads a partial file.

@@ -37,6 +37,11 @@ services:
       - traefik.http.routers.ytpod.rule=Host(`ytpod.${LOCAL_DOMAIN:-home.local}`)
       - traefik.http.routers.ytpod.entrypoints=web
       - traefik.http.services.ytpod.loadbalancer.server.port=8080
+      # Episode downloads by LAN IP: home-redirect-downloads (services/traefik)
+      # sends home clients here, because Android apps do not resolve .local.
+      - traefik.http.routers.ytpod-lan.rule=Host(`${LAN_IP:-192.168.1.41}`) && PathPrefix(`/transcode_media/`)
+      - traefik.http.routers.ytpod-lan.entrypoints=web
+      - traefik.http.routers.ytpod-lan.service=ytpod
       # Traefik routing - HTTPS (external, shared HTTP Basic Auth вместо Authelia —
       # подкаст-клиенты не проходят cookie-редирект Authelia, но умеют
       # user:pass@host в URL подписки).

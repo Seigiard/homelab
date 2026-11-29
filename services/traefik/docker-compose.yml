@@ -71,6 +71,7 @@ services:
       - HOME_REDIRECT_SERVICES=stash
       # vod2pod services whose episode downloads (/transcode_media/) go to the LAN host.
       - HOME_REDIRECT_DOWNLOADS=ytpod
+      - HOME_REDIRECT_DOWNLOADS_HOST=${LAN_IP:-192.168.1.41}
       - EXTERNAL_DOMAIN=${EXTERNAL_DOMAIN:-1218217.xyz}
       - LOCAL_DOMAIN=${LOCAL_DOMAIN:-home.local}
     volumes:
