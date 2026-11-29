@@ -1,6 +1,7 @@
 services:
   filebrowser:
-    image: gtstef/filebrowser:stable
+    # Pinned to 1.5.x: v2 rejects this config.yaml (strict keys) and needs a one-time BoltDB → SQLite migration via server.database.migrateFrom.
+    image: gtstef/filebrowser:1.5-stable
     container_name: filebrowser
     restart: unless-stopped
     deploy:
