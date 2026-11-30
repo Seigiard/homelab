@@ -45,37 +45,32 @@ if ! id -nG "$USER" | grep -qw incus-admin; then
 fi
 
 # --- Storage, bridge, default profile ---
-# dns.mode=none: порт 53 хоста занят AdGuard, dnsmasq моста DNS не обслуживает.
+# port=0 выключает DNS в dnsmasq моста: порт 53 хоста занят AdGuard, и без этого
+# dnsmasq не стартует. Одного dns.mode=none в Incus 6.0 для этого мало.
+if sudo incus storage show default > /dev/null 2>&1; then
+    log_info "Incus storage pool default already exists"
+else
+    log_step "Creating Incus storage pool (dir)..."
+    sudo incus storage create default dir
+fi
+
 if sudo incus network show "$AGENT_VM_BRIDGE" > /dev/null 2>&1; then
     log_info "Incus network $AGENT_VM_BRIDGE already exists"
 else
-    log_step "Initializing Incus (dir storage, bridge $AGENT_VM_BRIDGE)..."
-    sudo incus admin init --preseed << EOF
-networks:
-- name: ${AGENT_VM_BRIDGE}
-  type: bridge
-  config:
-    ipv4.address: ${AGENT_VM_BRIDGE_ADDR}
-    ipv4.nat: "true"
-    ipv6.address: none
-    dns.mode: none
-    raw.dnsmasq: dhcp-option=option:dns-server,${AGENT_VM_DNS}
-storage_pools:
-- name: default
-  driver: dir
-profiles:
-- name: default
-  devices:
-    root:
-      path: /
-      pool: default
-      type: disk
-    eth0:
-      name: eth0
-      network: ${AGENT_VM_BRIDGE}
-      type: nic
-EOF
+    log_step "Creating bridge $AGENT_VM_BRIDGE ($AGENT_VM_BRIDGE_ADDR)..."
+    sudo incus network create "$AGENT_VM_BRIDGE" \
+        ipv4.address="$AGENT_VM_BRIDGE_ADDR" \
+        ipv4.nat=true \
+        ipv6.address=none \
+        dns.mode=none \
+        raw.dnsmasq="$(printf 'dhcp-option=option:dns-server,%s\nport=0\n' "$AGENT_VM_DNS")"
 fi
+
+profile_devices="$(sudo incus profile device list default)"
+grep -qx root <<< "$profile_devices" \
+    || sudo incus profile device add default root disk path=/ pool=default
+grep -qx eth0 <<< "$profile_devices" \
+    || sudo incus profile device add default eth0 nic network="$AGENT_VM_BRIDGE" name=eth0
 
 # --- Layer 1: UFW on the host ---
 # prepend: правила bootstrap (allow ssh/80/445 отовсюду) стоят раньше и иначе
@@ -121,11 +116,12 @@ users:
 runcmd:
   - sh -c 'curl -fsSL --retry 3 https://get.chezmoi.io | sh -s -- -b /usr/local/bin'
 EOF
+    # < /dev/null: без терминала incus init ждёт YAML-конфиг из stdin и висит.
     sudo incus init "$AGENT_VM_IMAGE" "$AGENT_VM_NAME" --vm \
         -c limits.cpu="$AGENT_VM_CPU" \
         -c limits.memory="$AGENT_VM_MEMORY" \
         -c boot.autostart=true \
-        -d root,size="$AGENT_VM_DISK"
+        -d root,size="$AGENT_VM_DISK" < /dev/null
     sudo incus config set "$AGENT_VM_NAME" cloud-init.user-data - < "$USER_DATA"
     rm -f "$USER_DATA"
     sudo incus config device override "$AGENT_VM_NAME" eth0 ipv4.address="$AGENT_VM_ADDR"
