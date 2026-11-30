@@ -28,7 +28,8 @@ fi
 
 ACL_NAME="${AGENT_VM_NAME}-egress"
 BRIDGE_IP="${AGENT_VM_BRIDGE_ADDR%/*}"
-vm() { sudo incus exec "$AGENT_VM_NAME" -- "$@"; }
+# -T: без pty stderr команды остаётся отдельным потоком и глушится редиректом.
+vm() { sudo incus exec -T "$AGENT_VM_NAME" -- "$@"; }
 
 # --- Install Incus (idempotent) ---
 if has_command incus; then
@@ -147,7 +148,7 @@ vm curl -fsS -m 15 -o /dev/null https://github.com \
 
 for target in "$BRIDGE_IP" "${NET_IP%/*}" "$NET_GATEWAY"; do
     for port in 22 53 80 445; do
-        if vm timeout 4 bash -c "exec 3<>/dev/tcp/$target/$port" 2> /dev/null; then
+        if vm timeout 4 bash -c "exec 3<>/dev/tcp/$target/$port" > /dev/null 2>&1 < /dev/null; then
             die "ISOLATION BROKEN: VM reaches $target:$port"
         fi
     done
