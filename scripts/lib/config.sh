@@ -117,9 +117,9 @@ export AGENT_VM_BACKUP_MOUNT="/mnt/data"
 export AGENT_VM_BACKUP_DIR="/mnt/data/backups/incus"
 export AGENT_VM_BACKUP_KEEP="3"
 
-# chezmoi-роль my-mac-setup для VM. Пусто, пока роль не появилась
-# (Seigiard/my-mac-setup#250): шаг ставит только бинарь chezmoi.
-export AGENT_VM_CHEZMOI_ROLE=""
+# chezmoi-роль my-mac-setup для VM (Seigiard/my-mac-setup#250). С пустым
+# значением шаг ставит только бинарь chezmoi.
+export AGENT_VM_CHEZMOI_ROLE="agents"
 export AGENT_VM_CHEZMOI_REPO="Seigiard/my-mac-setup"
 
 # -------------------------------------------

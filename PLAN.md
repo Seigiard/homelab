@@ -16,10 +16,10 @@
 
 - [ ] **Agent VM + herdr remote** — VM `agents` (Incus/KVM) как SSH-машина для herdr вместо самого сервера. Хост агентов не получает: его пользователь в группе `docker`, и песочница на хосте обходится через `docker.sock`.
   - [x] Коробка — homelab: шаг `scripts/setup/14-setup-agent-vm.sh`. VM работает с 2026-11-30, изоляция от хоста и nono между проектами проверены — `ENVIRONMENT.md` → «Agent VM (Incus)».
-  - Содержимое — my-mac-setup ([#250](https://github.com/Seigiard/my-mac-setup/issues/250)): chezmoi-роль для VM ставит herdr, nono, плагины, хелперы и скиллы. VM — чистая машина, поэтому пересечения путей с homelab нет: спор о владельце `~/.ssh/config` и shell-файлов из #250 снимается. Когда роль появится, вписать её в `AGENT_VM_CHEZMOI_ROLE` — шаг сам выполнит `MMS_MACHINE_ROLE=<роль> chezmoi init --apply`.
-  - Изоляция проектов внутри VM — nono: агент видит только каталог своего проекта.
-  - Доступ с ноутбука — SSH с `ProxyJump` через сервер на `10.218.0.10`; отдельная нода Tailscale в VM не нужна.
-  - Не решено: как VM получает доступ к git и API-ключи агентов. ADR-0004 my-mac-setup держит сервер без ключей (agent forwarding), ADR-0023 не выдаёт ему секреты.
+  - [x] Содержимое — my-mac-setup: роль `agents` ([PR #686](https://github.com/Seigiard/my-mac-setup/pull/686), слит 2026-11-30) ставит herdr-core, nono, Claude Code, Codex, opencode, pi, плагины и скиллы. `AGENT_VM_CHEZMOI_ROLE="agents"`.
+  - [ ] Секреты VM: `make edit-agent-secrets` в my-mac-setup (`CLAUDE_CODE_OAUTH_TOKEN`, `GH_TOKEN`, ключи сервисов), затем `chezmoi update` в VM и разовый `codex login --device-auth`.
+  - [ ] `hc machine add agents` на ноутбуке и проверка подключения в Herdr ([#250](https://github.com/Seigiard/my-mac-setup/issues/250)).
+  - [ ] Таймер бэкапа VM: перезапустить шаг 14 (нужен sudo).
 
 ## Идеи
 
