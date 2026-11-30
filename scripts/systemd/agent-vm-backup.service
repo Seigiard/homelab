@@ -1,0 +1,12 @@
+[Unit]
+Description=Export the agent VM to the RAID
+After=incus.service
+RequiresMountsFor=/mnt/data
+
+[Service]
+Type=oneshot
+User=__USER__
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+ExecStart=__PROJECT_DIR__/scripts/agent-vm-backup.sh

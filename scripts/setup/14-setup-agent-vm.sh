@@ -155,6 +155,17 @@ for target in "$BRIDGE_IP" "${NET_IP%/*}" "$NET_GATEWAY"; do
 done
 log_info "Isolation OK: internet reachable; host, LAN and router are not"
 
+# --- Weekly export to the RAID ---
+log_step "Installing the weekly VM export timer..."
+PROJECT_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"
+sed -e "s|__PROJECT_DIR__|$PROJECT_DIR|g" -e "s|__USER__|$USER|g" \
+    "$PROJECT_DIR/scripts/systemd/agent-vm-backup.service" \
+    | sudo tee /etc/systemd/system/agent-vm-backup.service > /dev/null
+sudo install -m 644 "$PROJECT_DIR/scripts/systemd/agent-vm-backup.timer" \
+    /etc/systemd/system/agent-vm-backup.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now agent-vm-backup.timer
+
 # --- Contents: my-mac-setup role ---
 if [[ -n "$AGENT_VM_CHEZMOI_ROLE" ]]; then
     log_step "Applying chezmoi role $AGENT_VM_CHEZMOI_ROLE from $AGENT_VM_CHEZMOI_REPO..."
