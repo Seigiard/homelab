@@ -117,6 +117,20 @@ export AGENT_VM_BACKUP_MOUNT="/mnt/data"
 export AGENT_VM_BACKUP_DIR="/mnt/data/backups/incus"
 export AGENT_VM_BACKUP_KEEP="3"
 
+# Невосстановимое состояние VM: ключи и входы агентов. Тот же скрипт кладёт их
+# архивом в appdata, откуда их забирают планы Backrest (Dropbox, StorageBox).
+# Пути — относительно дома AGENT_VM_USER; отсутствующие пропускаются.
+export AGENT_VM_STATE_DIR="/opt/homelab/appdata/agent-vm"
+AGENT_VM_STATE_PATHS=(
+    ".ssh/agents"
+    ".config/chezmoi/key.txt"
+    ".codex/auth.json"
+    ".claude/.credentials.json"
+    ".claude.json"
+    ".local/share/opencode/auth.json"
+    ".pi/agent/auth.json"
+)
+
 # chezmoi-роль my-mac-setup для VM (Seigiard/my-mac-setup#250). С пустым
 # значением шаг ставит только бинарь chezmoi.
 export AGENT_VM_CHEZMOI_ROLE="agents"
