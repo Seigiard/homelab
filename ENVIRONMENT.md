@@ -440,3 +440,28 @@ FallbackDNS=1.1.1.1 1.0.0.1
 - **НЕ анонсировать маршрут, содержащий собственный IP сервера** (`--advertise-routes=192.168.1.41/32` и т.п.). Самореферентный subnet-route: Tailscale на хосте перехватывает трафик к этому IP и **ломает локальный доступ LAN-клиентов** (TCP-коннект есть, ответы сервера не доходят — `:443` виснет на ServerHello). Доступ к серверу по tailnet берётся через его tailnet-IP напрямую — subnet-router для этого не нужен. Если когда-нибудь понадобится доступ к **другим** LAN-устройствам — анонсировать `192.168.1.0/24` (НЕ свой IP) и не принимать маршрут на домашних устройствах.
 - **macOS: `tailscale down` не выгружает сетевое расширение.** Остаточный extension может глотать входящий TLS к LAN-серверу (симптом: `:443` к `192.168.1.41` виснет на ServerHello, при этом `:80` и `ping` работают). Полный сброс — Quit приложения Tailscale + перезагрузка мака.
 - Терминология: «Tailscale split-DNS» (роутинг домена на nameserver в админке tailnet) ≠ «AdGuard split-horizon» (LAN-резолв `*.1218217.xyz` → `192.168.1.41`). Последний живёт в AdGuard и этим разделом не управляется.
+
+## Agent VM (Incus)
+
+**VM `agents` — место для herdr и агентов.** Агенты работают в VM, а не на хосте: пользователь хоста состоит в группе `docker`, и песочница на самом хосте обходится через `docker.sock`. Setup: `scripts/setup/14-setup-agent-vm.sh`, переменные `AGENT_VM_*` в `config.sh`.
+
+| Параметр | Значение |
+| -------- | -------- |
+| Гипервизор | Incus 6.0 (apt), QEMU/KVM, storage pool `default` (dir, на SSD) |
+| VM | `agents`: Ubuntu 24.04, 8 vCPU, 12 ГБ RAM, 60 ГБ, автозапуск |
+| Сеть | мост `incusbr0` `10.218.0.1/24`, NAT; VM — `10.218.0.10` |
+| Пользователь в VM | `agent` (sudo без пароля) |
+| Диски хоста в VM | нет |
+
+- **Команда в VM:** `incus exec agents -- sudo -iu agent <команда>` (группа `incus-admin`, sudo на хосте не нужен). Многострочный скрипт подаётся через stdin: `./scripts/local/hl 'incus exec agents -- sudo -iu agent bash -s' < script.sh` — `hl` склеивает переводы строк в аргументе.
+- **Кто что ставит:** homelab отвечает за коробку (Incus, сеть, VM, бинарь `chezmoi`). Содержимое — herdr, nono, плагины, скиллы — ставит chezmoi-роль из my-mac-setup ([#250](https://github.com/Seigiard/my-mac-setup/issues/250)), шаг применяет её при непустом `AGENT_VM_CHEZMOI_ROLE`.
+- **Изоляция от хоста — два слоя.** UFW: `deny in on incusbr0` перед общими `allow` из `bootstrap.sh` и `route deny` на приватные сети. Incus: ACL `agents-egress` на мосту. Закрыты `10/8`, `172.16/12`, `192.168/16`, `169.254/16` и `100.64/10`. Последний обязателен: хост маскарадит трафик VM, и без запрета VM выходила бы в tailnet под адресом `home`.
+- **Изоляция проектов внутри VM — nono** (Landlock). Проверено на nono 0.82.0 (2026-11-30): агент, запущенный через `nono run --allow .`, читает свой каталог и получает `Permission denied` на соседний проект и `~/.ssh`.
+- **Проверка:** шаг 14 идемпотентен и заканчивается пробой из VM. `Isolation OK` = интернет есть, порты 22/53/80/445 хоста, LAN-адреса и роутера закрыты. `Connection refused` в пробе — ответ `reject` файрвола: на этих портах хост слушает.
+- **Снапшоты:** `base` — чистая VM сразу после установки. Перед рискованной работой: `incus snapshot create agents <имя>`, откат: `incus snapshot restore agents <имя>`.
+
+**Грабли:**
+
+- **DNS моста выключен (`port=0` в `raw.dnsmasq`).** Порт 53 хоста занят AdGuard, и dnsmasq моста иначе не стартует (`failed to create listening socket … Address already in use`); одного `dns.mode=none` в Incus 6.0 мало. VM получает `1.1.1.1` по DHCP и поэтому видит `*.1218217.xyz` снаружи, через Cloudflare.
+- **`incus init` без терминала ждёт YAML из stdin и висит** — в скриптах и через `hl` добавлять `< /dev/null`.
+- **Без правил UFW у VM нет интернета** (`DEFAULT_FORWARD_POLICY="DROP"`). Сброс UFW (`ufw reset`) → перезапустить шаг 14.

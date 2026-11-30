@@ -110,6 +110,16 @@ NUT и Tailscale работают на хосте, вне Docker.
 - **Tailscale:** setup `10-setup-tailscale.sh`, переменные `TS_*` в `config.sh`, аутентификация интерактивная. Доступ с ноутбука: `./scripts/local/hl` (обёртка над `tailscale ssh seigiard@home`). **`accept-dns=false` обязательно** — с `true` Tailscale переписывает `/etc/resolv.conf` на MagicDNS и ломает split-horizon AdGuard.
 </important>
 
+<important if="you are working on the agent VM or Incus, or need to run a command inside the VM">
+
+Агенты и herdr живут в VM `agents` (Incus/KVM, `10.218.0.10`), хост их не получает: его пользователь в группе `docker`.
+
+- Команда в VM: `./scripts/local/hl 'incus exec agents -- sudo -iu agent <команда>'`. Скрипт в несколько строк — через stdin: `hl 'incus exec agents -- sudo -iu agent bash -s' < script.sh`.
+- homelab владеет коробкой (`14-setup-agent-vm.sh`, `AGENT_VM_*` в `config.sh`); содержимое VM ставит chezmoi-роль my-mac-setup.
+- VM закрыты хост, LAN, сети Docker и tailnet; диски хоста в неё не подключаются. Изменение сети или дисков VM заканчивается пробой изоляции — повторным запуском шага 14.
+- Грабли (DNS моста, `incus init` и stdin, UFW) — `ENVIRONMENT.md` → «Agent VM (Incus)».
+</important>
+
 <important if="you are touching Cloudflare, the tunnel, TLS, or HTTPS redirects">
 
 Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
