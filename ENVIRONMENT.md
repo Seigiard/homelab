@@ -392,6 +392,7 @@ network:
 
 - **Почему wildcard, а не имя интерфейса:** при миграции на другое железо имя меняется (`eno1` → `enpXsY` и т.п.), хардкод имени оставил бы сервер без статики и DNS. `match: name: "en*"` совпадает с любым Ethernet-именем Ubuntu 24.04.
 - **Двойной NIC на AOOSTAR.** Под `en*` подпадают оба onboard 2.5GbE: `eno1` (активный, кабель здесь) и `enp2s0` (резерв, без линка). Любой USB-Ethernet (`enxXXXX`) тоже совпал бы. `.41` пропишется на все совпавшие порты — пока кабель воткнут в **один** порт, конфликта нет (осознанный компромисс). Держать линк в одном onboard-порту.
+- **`network-online` ждёт любой один порт.** Netplan пишет `/run/systemd/system/systemd-networkd-wait-online.service.d/10-netplan.conf`, который требует линк на каждом совпавшем порту. `enp2s0` без кабеля его не получает: wait-online падал по таймауту через 2 минуты, и Docker стартовал на 2 минуты позже загрузки. `bootstrap.sh` (`configure_network_wait_online`) кладёт `/etc/systemd/system/systemd-networkd-wait-online.service.d/90-homelab.conf` с `--any -o routable`. Проверка после перезагрузки: `systemd-analyze critical-chain docker.service` — `network-online.target` в первые секунды, не `@2min`.
 - **EEE-off** (`nic-tuning.service`) резолвит активный интерфейс в рантайме по дефолтному маршруту (`ip route show default`) — тоже без привязки к имени.
 
 `1.1.1.1` — fallback, задаётся через drop-in `/etc/systemd/resolved.conf.d/fallback.conf`:

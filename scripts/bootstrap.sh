@@ -267,6 +267,30 @@ EOF
 }
 
 # -------------------------------------------
+# Configure network-online wait
+# -------------------------------------------
+
+# netplan генерирует /run/.../10-netplan.conf, который ждёт `degraded` на каждом
+# порту под NET_INTERFACE_MATCH. Резервный порт без кабеля его не достигает:
+# wait-online падает по таймауту через 2 минуты, и всё, что After=network-online
+# (Docker), стартует с этой задержкой. Drop-in сортируется после netplan-ового и
+# ждёт любой один routable-линк, без имён портов.
+configure_network_wait_online() {
+    local drop_in_dir="/etc/systemd/system/systemd-networkd-wait-online.service.d"
+    local drop_in_file="$drop_in_dir/90-homelab.conf"
+
+    log_step "Making network-online wait for any one routable link..."
+    install -d -m 755 "$drop_in_dir"
+    cat > "$drop_in_file" << 'EOF'
+[Service]
+ExecStart=
+ExecStart=/lib/systemd/systemd-networkd-wait-online --any -o routable
+EOF
+    systemctl daemon-reload
+    log_info "network-online waits for any routable link"
+}
+
+# -------------------------------------------
 # Configure firewall
 # -------------------------------------------
 
@@ -448,6 +472,7 @@ main() {
 
     print_header "Configuring network"
     configure_network
+    configure_network_wait_online
 
     print_header "Configuring firewall"
     configure_firewall
