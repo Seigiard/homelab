@@ -171,6 +171,11 @@ if [[ -n "$AGENT_VM_CHEZMOI_ROLE" ]]; then
     log_step "Applying chezmoi role $AGENT_VM_CHEZMOI_ROLE from $AGENT_VM_CHEZMOI_REPO..."
     vm sudo -iu "$AGENT_VM_USER" env MMS_MACHINE_ROLE="$AGENT_VM_CHEZMOI_ROLE" \
         chezmoi init --apply "$AGENT_VM_CHEZMOI_REPO"
+    # The role installs zsh and loads PATH and GH_TOKEN from ~/.zshenv.
+    # cloud-init creates the user before zsh exists, so the shell is set here.
+    if vm test -x /usr/bin/zsh; then
+        vm usermod -s /usr/bin/zsh "$AGENT_VM_USER"
+    fi
 else
     log_warn "AGENT_VM_CHEZMOI_ROLE is empty: VM has no herdr, nono or agents yet (Seigiard/my-mac-setup#250)"
 fi

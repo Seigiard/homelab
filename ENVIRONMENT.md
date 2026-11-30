@@ -450,7 +450,7 @@ FallbackDNS=1.1.1.1 1.0.0.1
 | Гипервизор | Incus 6.0 (apt), QEMU/KVM, storage pool `default` (dir, на SSD) |
 | VM | `agents`: Ubuntu 24.04, 8 vCPU, 12 ГБ RAM, 60 ГБ, автозапуск |
 | Сеть | мост `incusbr0` `10.218.0.1/24`, NAT; VM — `10.218.0.10` |
-| Пользователь в VM | `agent` (sudo без пароля) |
+| Пользователь в VM | `agent` (sudo без пароля), shell `zsh` |
 | Диски хоста в VM | нет |
 
 - **Команда в VM:** `incus exec agents -- sudo -iu agent <команда>` (группа `incus-admin`, sudo на хосте не нужен). Многострочный скрипт подаётся через stdin: `./scripts/local/hl 'incus exec agents -- sudo -iu agent bash -s' < script.sh` — `hl` склеивает переводы строк в аргументе.
@@ -466,5 +466,6 @@ FallbackDNS=1.1.1.1 1.0.0.1
 **Грабли:**
 
 - **DNS моста выключен (`port=0` в `raw.dnsmasq`).** Порт 53 хоста занят AdGuard, и dnsmasq моста иначе не стартует (`failed to create listening socket … Address already in use`); одного `dns.mode=none` в Incus 6.0 мало. VM получает `1.1.1.1` по DHCP и поэтому видит `*.1218217.xyz` снаружи, через Cloudflare.
+- **Login-shell `agent` — zsh, а не bash.** PATH brew (`gh` и др.) и `GH_TOKEN` грузит `~/.zshenv` из роли my-mac-setup. Cloud-init создаёт пользователя до установки zsh, поэтому шаг 14 меняет shell после `chezmoi apply`. С bash `gh` в VM «не найден».
 - **`incus init` без терминала ждёт YAML из stdin и висит** — в скриптах и через `hl` добавлять `< /dev/null`.
 - **Без правил UFW у VM нет интернета** (`DEFAULT_FORWARD_POLICY="DROP"`). Сброс UFW (`ufw reset`) → перезапустить шаг 14.
