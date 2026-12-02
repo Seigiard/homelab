@@ -108,7 +108,7 @@ NUT и Tailscale работают на хосте, вне Docker.
 
 - **NUT:** хост даёт надёжный shutdown. Конфиг `/etc/nut/`, setup `09-setup-nut.sh`. PeaNUT (web UI, Docker) ходит к хосту через `host.docker.internal:3493`.
 - **Tailscale:** setup `10-setup-tailscale.sh`, переменные `TS_*` в `config.sh`, аутентификация интерактивная. Доступ с ноутбука: `./scripts/local/hl` (обёртка над `tailscale ssh seigiard@home`). **`accept-dns=false` обязательно** — с `true` Tailscale переписывает `/etc/resolv.conf` на MagicDNS и ломает split-horizon AdGuard.
-- **Executor** — только из tailnet: Tailscale Serve `https://home.tailc9825c.ts.net:4443` → `127.0.0.1:4400`, без Traefik и Cloudflare. Serve настраивает `10-setup-tailscale.sh`, не `ship.sh`; шагу нужен sudo с паролем — запускает пользователь. Первый, кто завершит setup, становится owner. `appdata/executor/data` хранит базу и ключ шифрования; перед обновлением beta-образа остановить контейнер (`stop.sh executor`), скопировать каталог, потом менять тег.
+- **Executor** — только из tailnet: Tailscale Serve `https://home.tailc9825c.ts.net:4443` → `127.0.0.1:4400`, без Traefik и Cloudflare. Serve настраивает `10-setup-tailscale.sh`, не `ship.sh`; шагу нужен sudo с паролем — запускает пользователь. Первый, кто завершит setup, становится owner. DNS контейнера — `1.1.1.1`, мимо AdGuard: его списки трекеров блокировали `mcp.posthog.com` и ломали OAuth PostHog. `appdata/executor/data` хранит базу и ключ шифрования; перед обновлением beta-образа остановить контейнер (`stop.sh executor`), скопировать каталог, потом менять тег.
 </important>
 
 <important if="you are working on the agent VM or Incus, or need to run a command inside the VM">
