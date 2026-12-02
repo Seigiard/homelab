@@ -1,0 +1,27 @@
+services:
+  executor:
+    image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.79
+    container_name: executor
+    restart: unless-stopped
+    init: true
+    environment:
+      - TZ=${TZ:-Europe/Bratislava}
+      - BETTER_AUTH_URL=${EXECUTOR_BETTER_AUTH_URL:-https://home.tailc9825c.ts.net:4443}
+      - DO_NOT_TRACK=1
+      - EXECUTOR_DISABLE_ANALYTICS=1
+    ports:
+      - "127.0.0.1:4400:4400"
+    volumes:
+      - ${APPDATA_PATH:-/opt/homelab/appdata}/executor/data:/app/data
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          # Cap this undocumented workload at 2G; the host has 32G RAM.
+          memory: 2G
+    labels:
+      - homepage.group=Infrastructure
+      - homepage.name=Executor
+      - homepage.icon=mcp
+      - homepage.href=https://home.tailc9825c.ts.net:4443
+      - homepage.description=MCP Credentials Gateway

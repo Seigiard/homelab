@@ -76,6 +76,11 @@ export TS_ADVERTISE_EXIT_NODE="false"
 # tailnet — анонсировать 192.168.1.0/24 (НЕ свой IP) и не принимать маршрут дома.
 export TS_ADVERTISE_ROUTES=""
 
+# Tailscale Serve exposes Executor only on the tailnet, on a dedicated HTTPS
+# port so it does not take over Traefik's port 443.
+export TS_EXECUTOR_SERVE_PORT="4443"
+export TS_EXECUTOR_SERVE_TARGET="http://127.0.0.1:4400"
+
 # -------------------------------------------
 # Fan sensors (AOOSTAR WTR Pro — Super-I/O IT8613E)
 # -------------------------------------------

@@ -5,8 +5,8 @@
 # Tailscale работает на хосте (как NUT), не в Docker.
 # Аутентификация интерактивная: при первом запуске печатает URL для входа.
 # DNS: accept-dns=false, чтобы не сломать split-horizon AdGuard (см. config.sh).
-# Роль — SSH + mesh. Subnet-router НЕ используем: анонс собственного IP сервера
-# самореферентен и ломает локальный доступ LAN-клиентов (см. ENVIRONMENT.md → Грабли).
+# Роль — SSH + mesh, плюс приватный Executor через Serve. Subnet-router НЕ используем:
+# анонс собственного IP сервера самореферентен и ломает локальный доступ LAN-клиентов.
 
 set -e
 
@@ -92,9 +92,26 @@ else
     log_warn "Prefs check failed — проверь: sudo tailscale debug prefs"
 fi
 
+# --- Serve Executor over tailnet HTTPS (idempotent) ---
+# Use a dedicated port: tailnet :443 remains Traefik's diagnostic endpoint.
+log_step "Serving Executor on tailnet HTTPS :${TS_EXECUTOR_SERVE_PORT}..."
+if sudo tailscale serve --bg --https="$TS_EXECUTOR_SERVE_PORT" "$TS_EXECUTOR_SERVE_TARGET"; then
+    SERVE_STATUS="$(sudo tailscale serve status 2>/dev/null || true)"
+    if grep -Fq ":${TS_EXECUTOR_SERVE_PORT}" <<< "$SERVE_STATUS" &&
+        grep -Fq "$TS_EXECUTOR_SERVE_TARGET" <<< "$SERVE_STATUS"; then
+        log_info "Executor Serve OK: :${TS_EXECUTOR_SERVE_PORT} -> ${TS_EXECUTOR_SERVE_TARGET}"
+    else
+        log_warn "Executor Serve check failed — проверь: sudo tailscale serve status"
+    fi
+else
+    # Serve can be unavailable if tailscaled stopped after the login check.
+    log_warn "Executor Serve не настроен — проверь Tailscale и перезапусти шаг: $0"
+fi
+
 TS_IP="$(tailscale ip -4 2>/dev/null | head -1)"
 
 log_info "Tailscale configured"
 [[ -n "$TS_IP" ]] && log_info "Tailnet IP: ${TS_IP}"
 log_info "SSH по tailnet: ssh ${USER}@${TS_HOSTNAME}"
-log_info "Verify: tailscale status"
+log_info "Executor: https://${TS_HOSTNAME}.tailc9825c.ts.net:${TS_EXECUTOR_SERVE_PORT}"
+log_info "Verify: tailscale status; sudo tailscale serve status"
