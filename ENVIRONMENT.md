@@ -281,7 +281,7 @@ FallbackDNS=1.1.1.1 1.0.0.1
 
 ### Tailscale (mesh VPN)
 
-**SSH к хосту и mesh между устройствами** по приватной сети tailnet (WireGuard), без проброса портов наружу. Работает на хосте, не в Docker (как NUT). Setup: `scripts/setup/10-setup-tailscale.sh`, переменные — в `config.sh` (`TS_*`). Роль — только SSH+mesh; удалённый доступ к сервисам — через Cloudflare (см. доменную таблицу).
+**SSH к хосту, mesh между устройствами и HTTPS к Executor на порту 4443** по приватной сети tailnet (WireGuard), без проброса портов наружу. Работает на хосте, не в Docker (как NUT). Setup: `scripts/setup/10-setup-tailscale.sh`, переменные — в `config.sh` (`TS_*`). Executor доступен по `https://home.tailc9825c.ts.net:4443`; Tailscale Serve проксирует запросы на `127.0.0.1:4400`. Tailnet-порт 443 остаётся за Traefik.
 
 | Параметр       | Значение | Зачем |
 | -------------- | -------- | ----- |
@@ -296,7 +296,9 @@ FallbackDNS=1.1.1.1 1.0.0.1
 - **Аутентификация интерактивная** (без auth-key): при первом `tailscale up` печатается URL для входа в браузере. Auth-key намеренно не используем — нет секрета в репо и нечему протухать.
 - Проверка: `tailscale status`; `sudo tailscale debug prefs | grep -E '"RunSSH"|"CorpDNS"|"AdvertiseRoutes"'` → `RunSSH: true`, `CorpDNS: false`, `AdvertiseRoutes: null`.
 
-**Граница доверия.** tailnet — single-user (только свои устройства, без shared nodes), это **доверенная зона**. Поэтому: SSH к `home` гарантируется членством в tailnet (не зависит от UFW `:22` key-auth); прямой доступ к Traefik по tailnet-IP `100.78.130.93` (включая `:80` без Authelia) приемлем как diagnostic/admin путь. Основной удалённый доступ к сервисам — через Cloudflare (`*.1218217.xyz`), не через tailnet.
+**Граница доверия.** tailnet — single-user (только свои устройства, без shared nodes), это **доверенная зона**. Поэтому: SSH к `home` гарантируется членством в tailnet (не зависит от UFW `:22` key-auth); прямой доступ к Traefik по tailnet-IP `100.78.130.93` (включая `:80` без Authelia) приемлем как diagnostic/admin путь. Executor доступен только из tailnet: контейнер слушает на loopback `127.0.0.1:4400`, без Traefik и Cloudflare; Tailscale Serve принимает tailnet HTTPS на `:4443`. Основной удалённый доступ к остальным сервисам — через Cloudflare (`*.1218217.xyz`).
+
+**Executor.** Первый запуск, строго по порядку: `./scripts/docker/deploy.sh executor` → `./scripts/setup/10-setup-tailscale.sh` (настраивает Serve; `deploy.sh` этого не делает, без шага URL не отвечает) → сразу открой `https://home.tailc9825c.ts.net:4443` и заверши настройку: первый пользователь, завершивший setup, становится owner. Весь `/app/data` хранится в `appdata/executor/data` и бэкапится Backrest вместе с базой и сгенерированным `encryption.key`; потеря ключа делает сохранённые credentials нечитаемыми. Обновление beta-образа: `./scripts/docker/stop.sh executor` → скопируй `appdata/executor/data` при остановленном контейнере (копия работающей базы может быть несогласованной) → смени pinned tag → `./scripts/docker/deploy.sh executor`.
 
 **Грабли:**
 

@@ -63,9 +63,35 @@ Services are accessed via two domain patterns:
 
 - **Local HTTP:** `<name>.home.local` (mDNS via Avahi)
 - **Local/External HTTPS:** `<name>.1218217.xyz` (Let's Encrypt + Cloudflare Tunnel)
+- **Tailnet-only:** Executor at `https://home.tailc9825c.ts.net:4443` via Tailscale Serve
 
 > **Note:** Local HTTPS requires split-horizon DNS (AdGuard Home) to resolve `*.1218217.xyz` to local IP.
 > External access via Cloudflare Tunnel works independently.
+
+### Executor (tailnet only)
+
+Executor is the self-hosted MCP credentials gateway. It is not connected to
+`traefik-net`: Docker publishes its HTTP port on loopback only, and Tailscale
+Serve provides HTTPS to tailnet devices at
+`https://home.tailc9825c.ts.net:4443`. The server's tailnet HTTPS port `:443`
+remains Traefik's.
+
+First start, in this order:
+
+1. `./scripts/docker/deploy.sh executor`
+2. `./scripts/setup/10-setup-tailscale.sh` — applies the Serve configuration;
+   `deploy.sh` does not, so the URL does not answer before this step.
+3. Open `https://home.tailc9825c.ts.net:4443` and finish setup at once. The
+   first person to complete setup becomes the owner.
+
+Executor creates its auth and
+encryption keys in `/app/data`, bind-mounted at
+`appdata/executor/data`; Backrest includes this directory in its appdata
+backup. The database and generated encryption key must stay together. To
+upgrade the pinned beta image: `./scripts/docker/stop.sh executor`, copy
+`appdata/executor/data` while the container is stopped (a copy of a running
+database can be inconsistent), change the tag, then
+`./scripts/docker/deploy.sh executor`.
 
 ## Adding New Services
 
@@ -261,10 +287,11 @@ curl -v https://traefik.1218217.xyz
 
 ## Remote Access (Tailscale)
 
-Tailscale (mesh VPN) gives **SSH to the host and device-to-device mesh** over a private tailnet — no public port forwarding. Runs on the host (like NUT), not in Docker. Setup: `scripts/setup/10-setup-tailscale.sh` (interactive login on first run). Variables: `TS_*` in `scripts/lib/config.sh`.
+Tailscale (mesh VPN) gives **SSH to the host, device-to-device mesh, and HTTPS access to Executor on port 4443** over a private tailnet — no public port forwarding. Runs on the host (like NUT), not in Docker. Setup: `scripts/setup/10-setup-tailscale.sh` (interactive login on first run). Variables: `TS_*` in `scripts/lib/config.sh`.
 
 - **Tailscale SSH** — `ssh seigiard@home` (or `tailscale ssh seigiard@home`) from any tailnet device, no SSH keys / port forwarding.
 - **Mesh** — your devices reach each other over the tailnet.
+- **Executor** — `https://home.tailc9825c.ts.net:4443`; Tailscale Serve forwards to a loopback-only container port. Port 443 remains Traefik's.
 
 The tailnet is single-user (trusted zone): SSH to `home` is gated by tailnet membership, independent of the UFW `:22` key-auth rule.
 
