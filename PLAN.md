@@ -4,22 +4,32 @@
 
 ## Планируемые сервисы
 
-- [ ] **Immich** — фото-библиотека (директория `services/immich/` подготовлена)
+- [ ] **Immich** — фото-библиотека. Фото лежат в `/mnt/data/users/*/photos` (External Library, см. `ENVIRONMENT.md`)
 - [ ] **Paperless** или [Papra](https://github.com/papra-hq/papra) — управление документами
+
+## Железо и хранилище
+
+- [ ] **Холодная копия зеркала на `sdd`** (8 ТБ), затем автоматизация недельного бэкапа. До неё `/mnt/data/users` живёт только на зеркале: restic бэкапит лишь appdata, а зеркало не спасает от удаления файла. Копия — гейт для удаления `/mnt/data-tmp.DELETE-20260818`.
+- [ ] **Вынуть временный диск `sdc`** (Samsung 186 ГБ) — освободит четвёртый отсек.
 
 ## Планируемая интеграция
 
-- [ ] **herdr remote** — сервер как SSH-машина для herdr 0.9.0 (`herdr machine add server` с mbp2026). SSH-доступ уже работает (Tailscale, ключи в 1Password на клиентах). Что нужно на сервере: бинарь herdr (шаг `scripts/setup/13-setup-herdr.sh`) и синхронизация агентского стека из my-mac-setup — herdr-плагины (`~/.config/herdr/plugins`), хелперы (`~/.local/bin`, `~/.local/lib`), скиллы агентов. herdr сам ничего не копирует на удалённые машины. Механизм связки решён (2026-09-10): chezmoi-роль `server` в my-mac-setup деплоит только агентские пути, а zsh и остальное остаётся за homelab (наборы путей должны быть непересекающимися; известное пересечение — `~/.ssh/config` против `07-setup-ssh-key.sh`, владельца назначит план реализации). Setup-шаг homelab сводится к установке chezmoi и `MMS_MACHINE_ROLE=server chezmoi init --apply`. Парная задача в my-mac-setup: `docs/issues/2026-09-09-001-set-up-herdr-0-9-0-multi-machine-remote.md`.
+- [ ] **Agent VM + herdr remote** — VM `agents` (Incus/KVM) как SSH-машина для herdr вместо самого сервера. Хост агентов не получает: его пользователь в группе `docker`, и песочница на хосте обходится через `docker.sock`.
+  - [x] Коробка — homelab: шаг `scripts/setup/14-setup-agent-vm.sh`. VM работает с 2026-11-30, изоляция от хоста и nono между проектами проверены — `ENVIRONMENT.md` → «Agent VM (Incus)».
+  - [x] Содержимое — my-mac-setup: роль `agents` ([PR #686](https://github.com/Seigiard/my-mac-setup/pull/686), слит 2026-11-30) ставит herdr-core, nono, Claude Code, Codex, opencode, pi, плагины и скиллы. `AGENT_VM_CHEZMOI_ROLE="agents"`.
+  - [ ] Секреты VM: `make edit-agent-secrets` в my-mac-setup (`CLAUDE_CODE_OAUTH_TOKEN`, `GH_TOKEN`, ключи сервисов), затем `chezmoi update` в VM и разовый `codex login --device-auth`.
+  - [ ] `hc machine add agents` на ноутбуке и проверка подключения в Herdr ([#250](https://github.com/Seigiard/my-mac-setup/issues/250)).
+  - [ ] Таймер бэкапа VM: перезапустить шаг 14 (нужен sudo).
 
 ## Идеи
 
-_(пока пусто)_
+- [ ] **Алерты backrest** — хуки на неудачный бэкап и на нехватку места в репозитории.
+      2026-09-23 квота Dropbox кончилась молча: ночной бэкап упал, и никто об
+      этом не узнал. Хуки `ON_ERROR` умеет сам backrest, а свободное место
+      придётся проверять отдельной командой (`rclone about dropbox:`), чтобы
+      предупреждение приходило до того, как место кончится совсем. Подробности
+      инцидента — в `ENVIRONMENT.md`.
 
 ## Реализованные планы
 
-Детали принятых решений в `docs/plans/`:
-
-- [Syncthing + Navidrome + Audiobookshelf](docs/plans/2026-02-15-syncthing-navidrome-audiobookshelf.md)
-- [FileBrowser Quantum миграция](docs/plans/2026-02-21-filebrowser-quantum-migration.md)
-- [Folder2Podcast](docs/plans/2026-03-06-folder2podcast-design.md) — replaced by opml-generator
-- **ytpod** — YouTube → audio podcast RSS ([vod2pod-rss](https://github.com/madiele/vod2pod-rss)), транскод MP3 on-demand, ничего не хранит
+Принятые решения — `docs/plans/`, файлы по дате. Сервис без плана (например, `ytpod`) описан комментариями в своём `docker-compose.yml`.

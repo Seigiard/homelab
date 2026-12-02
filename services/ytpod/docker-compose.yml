@@ -19,12 +19,11 @@ services:
       # Опционально: YouTube Data API v3 ключ. Без него фиды ограничены
       # ~15 элементами и нет аватарок каналов. Задать в .env как YT_API_KEY.
       - YT_API_KEY=${YT_API_KEY:-}
-      # ВРЕМЕННО (2026-08-18): YouTube сломал дефолтный клиент android_vr
-      # (403 на все stream URL, yt-dlp/yt-dlp#17456), клиент android — SABR-only
-      # без прямых URL (yt-dlp#12482). Рабочие клиенты проверены curl'ом:
-      # visionos и web_embedded. Убрать, когда фикс dae52d8 попадёт
-      # в стабильный yt-dlp и в образ beta.
-      - YOUTUBE_YT_DLP_GET_URL_EXTRA_ARGS=["--extractor-args","youtube:player_client=visionos,web_embedded"]
+    volumes:
+      # Обёртка перекрывает ffmpeg в PATH (/usr/local/bin раньше /usr/bin):
+      # без неё YouTube душит поток до ~2x скорости проигрывания и офлайн-
+      # загрузка эпизода идёт часами. Подробности — в самом файле.
+      - ./ffmpeg-ranged.py:/usr/local/bin/ffmpeg:ro
     deploy:
       resources:
         limits:
@@ -38,6 +37,11 @@ services:
       - traefik.http.routers.ytpod.rule=Host(`ytpod.${LOCAL_DOMAIN:-home.local}`)
       - traefik.http.routers.ytpod.entrypoints=web
       - traefik.http.services.ytpod.loadbalancer.server.port=8080
+      # Episode downloads by LAN IP: home-redirect-downloads (services/traefik)
+      # sends home clients here, because Android apps do not resolve .local.
+      - traefik.http.routers.ytpod-lan.rule=Host(`${LAN_IP:-192.168.1.41}`) && PathPrefix(`/transcode_media/`)
+      - traefik.http.routers.ytpod-lan.entrypoints=web
+      - traefik.http.routers.ytpod-lan.service=ytpod
       # Traefik routing - HTTPS (external, shared HTTP Basic Auth вместо Authelia —
       # подкаст-клиенты не проходят cookie-редирект Authelia, но умеют
       # user:pass@host в URL подписки).

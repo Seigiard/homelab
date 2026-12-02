@@ -2,23 +2,23 @@
 
 Automated setup scripts for Ubuntu home server.
 
+## Development checks
+
+Install Lefthook 2.2.1 or newer (`brew install lefthook` on macOS), then run
+`make install-git-hooks` once per clone. The pre-commit hook checks staged Bash
+syntax with `bash -n` and staged whitespace. These checks parse local files;
+they do not run setup scripts or deploy services.
+
 ## Quick Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/seigiard/homelab/main/scripts/setup.sh | bash
 ```
 
-The script will:
-
-1. Install git and clone repository to `/opt/homelab`
-2. Update system (apt update/upgrade)
-3. Install packages (zsh, micro, zoxide, htop, mc, jq, ffmpeg, mediainfo, chafa, etc.)
-4. Setup Oh-My-Zsh with plugins
-5. Configure git
-6. Setup Avahi (mDNS)
-7. Apply dotfiles
-8. Install Docker
-9. Generate SSH key for GitHub (interactive step)
+The script installs git, clones the repository to `/opt/homelab`, then runs the
+steps in `scripts/setup/` in numeric order: system update, packages (list in
+`scripts/lib/config.sh`), zsh, git, Avahi, dotfiles, Docker, SSH key, NUT,
+Tailscale and the rest. The SSH key and Tailscale steps are interactive.
 
 ## Project Structure
 
@@ -31,7 +31,7 @@ homelab/
 │   ├── lib/
 │   │   ├── config.sh         # Shared variables
 │   │   └── tui.sh            # TUI library
-│   ├── setup/                # Modular install steps (00-08)
+│   ├── setup/                # Modular install steps, NN-*.sh
 │   └── docker/               # Service management (deploy/stop/rebuild/remove/status)
 ├── dotfiles/                  # Symlinked to ~
 ├── services/                  # Docker services (one dir per service)
@@ -44,12 +44,31 @@ homelab/
 ./scripts/docker/deploy.sh           # Deploy all services
 ./scripts/docker/deploy.sh traefik   # Deploy single service
 ./scripts/docker/stop.sh             # Stop all
-./scripts/docker/rebuild.sh          # Rebuild (pull + restart)
+./scripts/docker/rebuild.sh          # Rebuild (pull/build + restart, then prune dangling images)
 ./scripts/docker/remove.sh           # Stop + remove containers
-./scripts/docker/status.sh           # Container status
+./scripts/docker/status.sh           # State, restart count, last exit, image ID and image creation time
 ```
 
 After first deployment, containers auto-start on reboot (`restart: unless-stopped`).
+`container-drift-watch.timer` checks every five minutes for a changed container image
+or a growing restart count and sends a Home Assistant phone notification.
+
+## Shipping Changes
+
+From the laptop repository root, switch to `main` with the service change
+committed there and the local working tree clean. Then run:
+
+```bash
+./scripts/local/ship.sh traefik
+```
+
+`ship.sh` pushes `main`, checks that the server tree is clean, pulls, and deploys
+the named services. Before deploying, it checks that the server HEAD matches the
+local commit. After it exits successfully, confirm that the status table lists the
+expected containers as running.
+
+To run another command on the server, use `./scripts/local/hl '<command>'`.
+Deliver version-controlled service changes through `ship.sh`.
 
 ## Services
 
@@ -76,11 +95,12 @@ Serve provides HTTPS to tailnet devices at
 `https://home.tailc9825c.ts.net:4443`. The server's tailnet HTTPS port `:443`
 remains Traefik's.
 
-First start, in this order:
+First start, from the laptop on `main`, in this order:
 
-1. `./scripts/docker/deploy.sh executor`
-2. `./scripts/setup/10-setup-tailscale.sh` — applies the Serve configuration;
-   `deploy.sh` does not, so the URL does not answer before this step.
+1. `./scripts/local/ship.sh executor`
+2. `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` — applies the
+   Serve configuration and asks for the sudo password; `ship.sh` does not, so
+   the URL does not answer before this step.
 3. Open `https://home.tailc9825c.ts.net:4443` and finish setup at once. The
    first person to complete setup becomes the owner.
 
@@ -203,18 +223,21 @@ rclone is installed automatically. Configure a remote for backups:
 rclone config
 ```
 
-Example: Add Google Drive remote named `gdrive`:
+The server currently uses two remotes:
 
-1. Choose `n` (new remote)
-2. Name: `gdrive`
-3. Storage: `drive` (Google Drive)
-4. Follow OAuth flow in browser
+| Remote       | Storage                       | Capacity |
+| ------------ | ----------------------------- | -------- |
+| `dropbox`    | Dropbox                       | ~10 GB   |
+| `ftp-backup` | HostBrr StorageBox (over FTP) | 1 TB     |
+
+A copy of the finished config lives in 1Password as "RClone conf" — Backrest
+mounts it read-only from `~/.config/rclone`.
 
 Verify configuration:
 
 ```bash
-rclone listremotes        # Should show: gdrive:
-rclone lsd gdrive:        # List folders
+rclone listremotes        # Should show: dropbox: ftp-backup:
+rclone about dropbox:     # Quota — watch the free space, see below
 ```
 
 ### 2. Configure Backrest
@@ -223,15 +246,37 @@ After deploying Backrest (`./scripts/docker/deploy.sh backrest`):
 
 1. Open http://backup.home.local
 2. **Add Repository**:
-   - URI: `rclone:gdrive:backups/homelab`
+   - URI: `rclone:dropbox:backups` (or `rclone:ftp-backup:<path>`)
    - Password: create a strong encryption password (save it!)
-3. **Add Backup Plans**:
+3. **Add Backup Plan**:
    - Path: `/backup/appdata` → container configs
-   - Path: `/backup/users` → user data
    - Schedule: `0 3 * * *` (daily at 3 AM)
-4. **Test**: Run backup manually, verify in Google Drive
+   - Retention: daily 7 / weekly 4 / monthly 2 on Dropbox, monthly 6 on the StorageBox
+4. **Test**: Run backup manually, verify the snapshot appears
+
+`/mnt/data/users` is deliberately *not* in any plan — the mount
+`/backup/users:ro` exists in the container but nothing references it.
 
 Backrest uses [restic](https://restic.net/) for encrypted, deduplicated backups.
+The plan config (repos, excludes, retention) lives in
+`appdata/backrest/config/config.json` on the server, not in this repo.
+
+### 3. Keep the backup set small
+
+Dropbox only holds ~10 GB, so anything large and regenerable must be excluded
+or it eats the quota and takes the repo with it. The current excludes, sizes and
+the 2026-09-23 quota incident are in `ENVIRONMENT.md` → "Бэкапы (Backrest/restic)".
+
+Two rules worth remembering:
+
+- **A full repo cannot clean itself.** restic needs to write a lock file before
+  it can prune, so once the remote is at quota every operation fails with
+  `path/insufficient_space` and unused data stays forever. Keep headroom.
+- **Retention pins mistakes.** One snapshot that accidentally caught 3 GB of
+  Ollama model weights landed in the monthly bucket, where it would have sat for
+  six months. Check the size column: `restic snapshots --no-lock --compact`
+  should read as an even line, and any outlier means something large slipped
+  past the excludes.
 
 ## SSL Setup (HTTPS for Local Access)
 
@@ -289,7 +334,7 @@ curl -v https://traefik.1218217.xyz
 
 Tailscale (mesh VPN) gives **SSH to the host, device-to-device mesh, and HTTPS access to Executor on port 4443** over a private tailnet — no public port forwarding. Runs on the host (like NUT), not in Docker. Setup: `scripts/setup/10-setup-tailscale.sh` (interactive login on first run). Variables: `TS_*` in `scripts/lib/config.sh`.
 
-- **Tailscale SSH** — `ssh seigiard@home` (or `tailscale ssh seigiard@home`) from any tailnet device, no SSH keys / port forwarding.
+- **Tailscale SSH** — `tailscale ssh seigiard@home` from any tailnet device, no SSH keys / port forwarding.
 - **Mesh** — your devices reach each other over the tailnet.
 - **Executor** — `https://home.tailc9825c.ts.net:4443`; Tailscale Serve forwards to a loopback-only container port. Port 443 remains Traefik's.
 

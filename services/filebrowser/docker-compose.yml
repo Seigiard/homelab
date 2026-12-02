@@ -1,6 +1,7 @@
 services:
   filebrowser:
-    image: gtstef/filebrowser:stable
+    # v2 parses config.yaml strictly: an unknown or moved key stops startup, so read the release notes before a minor bump.
+    image: gtstef/filebrowser:2.1-stable
     container_name: filebrowser
     restart: unless-stopped
     deploy:
@@ -8,6 +9,9 @@ services:
         limits:
           cpus: '0.50'
           memory: 256M
+    environment:
+      # Since v1.5 the image defaults FILEBROWSER_CONFIG to data/config.yaml; keep the git-tracked config.
+      - FILEBROWSER_CONFIG=/home/filebrowser/config.yaml
     volumes:
       - ./config.yaml:/home/filebrowser/config.yaml:ro
       - ${DATA_PATH:-/mnt/data}/public:/srv/public

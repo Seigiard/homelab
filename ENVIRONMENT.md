@@ -57,9 +57,18 @@ Update Error: Not updatable as UEFI ESP partition not detected
 ### Платформа AMD (после миграции)
 
 - **`amdgpu` из коробки** на ядре Ubuntu 24.04 (6.8) — переход Intel→AMD прозрачен, проприетарных драйверов не нужно. `i915` (Intel GPU) просто не подгружается.
-- **CPU-микрокод:** доустановить `amd64-microcode` (`sudo apt install amd64-microcode && sudo update-initramfs -u`); `intel-microcode`, если остался от прошлого железа, на AMD не используется (можно `apt purge`). Не критично для загрузки, рекомендуется для фиксов CPU.
-- **VAAPI-транскодинг** (Jellyfin, в перспективе Immich): на AMD — `mesa-va-drivers` (radeonsi), **не** Intel `intel-media-va-driver`. Образ `jellyfin/jellyfin` несёт свои драйверы внутри, на хосте пакет нужен только для диагностики через `vainfo`. Контейнеру пробрасывается весь `/dev/dri` (нумерация `cardN` на amdgpu плавает между загрузками), а доступ к нему даёт `group_add` с GID группы `render` — он в `.env` как `RENDER_GROUP_ID`. Не совпал GID — Jellyfin молча уходит в софтверный транскодинг.
+- **CPU-микрокод:** `amd64-microcode` установлен. `intel-microcode`, если остался от прошлого железа, на AMD не используется (можно `apt purge`).
+- **VAAPI-транскодинг** (Jellyfin, stash, в перспективе Immich): на AMD — `mesa-va-drivers` (radeonsi), **не** Intel `intel-media-va-driver`. Образ `jellyfin/jellyfin` несёт свои драйверы внутри, на хосте пакет нужен только для диагностики через `vainfo`. Контейнеру пробрасывается весь `/dev/dri` (нумерация `cardN` на amdgpu плавает между загрузками), а доступ к нему даёт `group_add` с GID группы `render` — он в `.env` как `RENDER_GROUP_ID`. Не совпал GID — сервис молча уходит в софтверный транскодинг. Драйвер для stash ставит его собственный образ — см. «stash: VAAPI и поток по умолчанию».
 - **Сенсоры:** температуры читаются через `k10temp` (AMD), не `coretemp`; при необходимости `sudo sensors-detect`.
+
+### stash: VAAPI и поток по умолчанию
+
+- **Драйвер:** образ `stashapp/stash` не несёт драйвер AMD, `services/stash/Dockerfile` ставит `mesa-va-gallium`.
+- **ffmpeg:** в `config.yml` заданы `ffmpeg_path: /usr/bin/ffmpeg` и `ffprobe_path: /usr/bin/ffprobe` — ffmpeg из образа. При пустых значениях stash берёт статический `appdata/stash/config/ffmpeg` (6.1), собранный без VAAPI.
+- **Проверка:** `docker logs stash 2>&1 | grep -A1 InitHWSupport` показывает `H264 VAAPI - h264_vaapi`. HEVC в этом списке нет, хотя GPU его кодирует.
+- **Какой поток идёт через GPU:** `stream.m3u8` (HLS, `h264_vaapi`). `stream.mp4` кодируется на CPU (`libx264`) — это норма.
+- **Поток по умолчанию:** плеер берёт первый поток из `sceneStreams`, настройки в stash нет. Поэтому Custom Javascript (Settings → Interface; код в `appdata/stash/config/custom.js`, выключатель `javascriptenabled` в `config.yml`, оба вне git) оборачивает `fetch` и ставит `HLS HD (720p)` первым. Сцены ниже 720p стартуют с Direct, а без Direct (например, `.wmv`) — с `HLS` в исходном размере. Откат — выключить Custom Javascript.
+- Видео подвисает при работающем VAAPI → «Домашний доступ к `*.1218217.xyz`».
 
 ### Управление вентиляторами (Super-I/O IT8613E)
 
@@ -86,11 +95,6 @@ echo "it87" | sudo tee /etc/modules-load.d/it87.conf
 - **Маппинг:** `fan2`/`pwm2` (≈CPU, низкий duty ~16%) и `fan3`/`pwm3` (≈HDD-корзина, ~51%); `fan4` не подключён. Оба `pwmX_enable = 2` (авто).
 - **Шум в `sensors` — игнорировать:** вольтажные `ALARM` (`in0`, `3VSB`…) и абсурдные пороги температур — мусорные дефолты generic-драйвера, не настоящие тревоги. Реальные данные — только `fanX` (RPM) и `temp2`/`temp3`. Прячется через `/etc/sensors.d/aoostar-it8613.conf` (`ignore` напряжений / `fan1,4,5` / `temp1` / `intrusion0`). После фильтра вывод `it8613` полностью чистый: `fan2`/`fan3` + `temp2`/`temp3`. Конфиг пишет шаг `11-setup-fan-sensors.sh`. _Две строки `temp3_min/max I/O error` в общем выводе `sensors` относятся к **NVMe Kingston** (фейковый Sensor 2), а не к it8613 — см. «Известные проблемы железа»._
 - **Мониторинг в Home Assistant:** температуры (CPU/NVMe/GPU) и обороты `it8613 0/1` выведены в HA через интеграцию Glances — графики + алерты (перегрев, отказ вентилятора). Подробности: `services/homeassistant/README.md` → «Server hardware monitoring». Board-температуры it8613 в HA недоступны (коллизия лейблов Glances).
-
-### Планы по апгрейду
-
-- Первая холодная копия зеркала на 8 ТБ диск `sdd`, затем автоматизация недельного бэкапа. До неё каталог `/mnt/data/users` живёт только на зеркале: restic-планы бэкапят лишь appdata, а зеркало защищает от отказа диска, но не от удаления файла. Эта копия — гейт для удаления `/mnt/data-tmp.DELETE-20260818` (переезд выполнен 2026-08-18, каталог выведен из обращения переименованием 2026-08-19 и ждёт удаления; до появления копии он остаётся единственным вторым экземпляром данных).
-- Один отсек из четырёх свободен (в четвёртом временно стоит Samsung 186 ГБ, с которого стягивали старые данные; раздел `sdc1` не смонтирован, диск ничем не занят).
 
 ## UPS
 
@@ -129,12 +133,20 @@ sudo upsc eaton@localhost battery.charge
 | ---------- | --------------------------- | ---- |
 | `sda`+`sdb` | 2× Seagate ST6000VN006 6 TB | RAID1 `md0` → `/mnt/data` |
 | `sdd`      | Seagate ST8000VN002 8 TB    | Холодный бэкап, обычно не смонтирован |
-| `sdc`      | Samsung SP2004C 186 GB      | **Временный** — стягивание старых данных, после переноса вынимается |
+| `sdc`      | Samsung SP2004C 186 GB      | **Временный**, с него стягивали старые данные. `sdc1` не смонтирован, диск ничем не занят — вынуть |
 | `nvme0n1`  | Kingston SEDC2000BM8240G 240 GB | Система + appdata |
 
 Инвентаризация: `lsblk -d -o NAME,SIZE,MODEL,SERIAL,ROTA,TRAN` (`ROTA=1` — HDD, `0` — SSD/NVMe).
 
+**Корень `/` на LVM.** `ubuntu-lv` занимает 180 ГБ из 220 ГБ раздела `nvme0n1p3`, ~40 ГБ свободно в `ubuntu-vg` (`sudo vgs` → `VFree`). Расширить онлайн: `sudo lvextend -r -L +NG /dev/ubuntu-vg/ubuntu-lv`. Уменьшить ext4 онлайн нельзя.
+
 **SMART на SATA-дисках работает нормально** — запрет `smartctl` касается только NVMe Kingston (см. «Известные проблемы железа»). Приёмка новых дисков: `sudo smartctl -x /dev/sdX` (интересуют `Power_On_Hours`, `Reallocated_Sector_Ct`, `Current_Pending_Sector`, `Offline_Uncorrectable`, `UDMA_CRC_Error_Count` — все нули у нового диска), затем `sudo smartctl -t long /dev/sdX` (≈10–13 ч на 6–8 ТБ, идёт в прошивке диска, обрыв SSH не мешает, перезагрузка прерывает) и `sudo smartctl -l selftest /dev/sdX` → ждём `Extended offline  Completed without error`.
+
+### Контроль свободного места
+
+- `bootstrap.sh` создаёт `/etc/systemd/journald.conf.d/90-homelab.conf` с `SystemMaxUse=1G` и перезапускает `systemd-journald`. Проверка: `journalctl --disk-usage`.
+- После обработки всех сервисов `scripts/docker/rebuild.sh` запускает `docker image prune -f`. Удаляются только dangling images; образы остановленных сервисов остаются.
+- Home Assistant шлёт push при заполнении SSD `/` выше 85% или RAID1 `/mnt/data` выше 90% в течение 10 минут. Те же rootfs-сенсоры показаны в группе «Место» вида «Сервер»; `snap_*` не используются, так как loop mounts всегда заполнены на 100%.
 
 ### RAID1 (`/dev/md0`)
 
@@ -155,6 +167,8 @@ sudo mdadm --detail /dev/md0
 
 **Замена сбойного диска:** `sudo mdadm --manage /dev/md0 --fail /dev/sdX --remove /dev/sdX`, физически заменить, затем `sudo mdadm --manage /dev/md0 --add /dev/sdY` и следить за `resync` в `/proc/mdstat`. Зеркало ≠ бэкап: удаление файла удаляет его с обоих дисков, поэтому холодная копия на `sdd` нужна отдельно.
 
+**`/mnt/data-tmp.DELETE-20260818`** — данные до переезда на зеркало (переезд 2026-08-18, каталог переименован 2026-08-19). Пока нет холодной копии на `sdd`, это единственный второй экземпляр `/mnt/data/users`: restic его не бэкапит. Удалять только после первой копии (план — `PLAN.md`).
+
 **SMART-наблюдение** (`/etc/smartd.conf`, генерится из `scripts/bootstrap.sh`) покрывает оба диска зеркала и диск холодного бэкапа. Диски адресуются через `/dev/disk/by-id/` — буквы `sdX` раздаются в порядке обнаружения, поэтому изъятие любого диска переименовало бы остальные и наблюдение молча переехало бы на чужое устройство. Длинный тест у второго диска зеркала стоит на сутки позже, чем у первого: одновременное сканирование обеих половин упирается в диски и тормозит массив. Флаг `-n standby` не даёт будить спящий диск ради опроса, `-d removable` позволяет диску холодного бэкапа отсутствовать без ошибки при старте. Добавить новый диск = дописать строку с его `by-id`-именем; после этого нужен только `sudo systemctl restart smartd`, **не** прогон `bootstrap.sh` целиком (он делает рекурсивный `chown`, см. ниже). Имена: `ls -l /dev/disk/by-id/ata-* | grep -v part`.
 
 Служба называется **`smartmontools.service`**, `smartd` — только алиас: перезапуск по алиасу работает, а `journalctl -u smartd` молча возвращает `No entries`. Проверка: `systemctl status smartd`, журнал — `sudo journalctl -u smartmontools`. Признак исправной работы — строка `Monitoring 3 ATA/SATA, 0 SCSI/SAS and 0 NVMe devices`. Записи вида `Raw_Read_Error_Rate changed` у Seagate — колебания нормализованного значения, а не ошибки; тревожны только атрибуты 5, 197 и 198. `not found in smartd database` означает лишь отсутствие пресета имён атрибутов для модели.
@@ -166,7 +180,7 @@ sudo mdadm --detail /dev/md0
 - **Каталог под точкой монтирования сделан неизменяемым** (`chattr +i /mnt/data`, выставлено на пустом каталоге при отмонтированном массиве). Docker при незамонтированном массиве падает громко. Снять при необходимости: `sudo umount /mnt/data && sudo chattr -i /mnt/data`.
 - **`do_deploy`/`do_rebuild` в `scripts/docker/_lib.sh` проверяют монтирование** (`check_data_mount`) перед подъёмом сервиса, чей compose ссылается на `DATA_PATH`, если этот путь описан в `/etc/fstab`. Проверка стоит именно в `do_deploy`, а не внутри `ensure_service_dirs` — так она срабатывает раньше любого создания каталогов и не зависит от того, разобрала ли та строку тома.
 
-**Создание каталогов под тома** (`ensure_service_dirs`, там же) до 2026-08-19 не работало ни для одного пути с `DATA_PATH`: строка тома резалась по первому двоеточию, а оно есть уже внутри `${DATA_PATH:-/mnt/data}`, так что до проверки доходил огрызок. Каталоги вместо скрипта заводил dockerd — с владельцем `root:root`. Чинится раскрытием переменных **до** разделения на хостовой и контейнерный путь (`expand_compose_vars`, чистый bash: `envsubst` не понимает форму `${VAR:-default}`). Системные пути (`/`, `/etc`, `/run`, `/var/run`, `/proc`, `/sys`, `/dev`) в белый список не входят — их сервисы монтируют только на чтение, и подсунуть контейнеру пустой каталог вместо отсутствующего файла хуже, чем упасть.
+**Создание каталогов под тома** (`ensure_service_dirs`, там же) раскрывает переменные **до** разделения строки тома на хостовой и контейнерный путь: двоеточие есть уже внутри `${DATA_PATH:-/mnt/data}`. Раскрытие — `expand_compose_vars`, чистый bash: `envsubst` не понимает форму `${VAR:-default}`. До 2026-08-19 этого не было, и каталоги под `DATA_PATH` заводил dockerd с владельцем `root:root` — у старых каталогов такой владелец может остаться. Системные пути (`/`, `/etc`, `/run`, `/var/run`, `/proc`, `/sys`, `/dev`) в белый список не входят — их сервисы монтируют только на чтение, и подсунуть контейнеру пустой каталог вместо отсутствующего файла хуже, чем упасть.
 
 **Не «чинить» права запуском `scripts/bootstrap.sh` на заполненном дереве.** Его `set_permissions` делает рекурсивные `chown -R 1000:1000` и `chmod -R 775/750` — chmod без режима `X` навесит бит исполнения на каждый файл, а chown затрёт `root:root`, который Syncthing проставляет осознанно (см. раздел Syncthing).
 
@@ -193,7 +207,73 @@ sudo mdadm --detail /dev/md0
       files/
       photos/
   backups/                    # Бэкапы контейнеров и БД
+  appdata/                    # Тяжёлые генерируемые данные сервисов (не в restic)
+    ttrpg-map-viewer/         # Каталог карт: превью, thumbnails, index (~5–6 ГБ)
 ```
+
+**Тяжёлое восстановимое appdata — на HDD, в `/mnt/data/appdata/<svc>`.** Сюда идут данные, которые сервис пересобирает сам из исходников (превью, кэши каталогов). На SSD остаются только конфиги. Restic этот путь не бэкапит, и это намеренно. `ttrpg-map-viewer` владеет своим каталогом целиком: генератор удаляет всё, что не узнаёт, поэтому туда ничего своего не класть. Ручные обложки — `appdata/ttrpg-map-viewer/config/overrides.json` на SSD (файл необязателен).
+
+**Классификация карт (Claude vision).** Включается ключом `ANTHROPIC_API_KEY` в корневом `.env`; без ключа сервис работает как раньше. Переменные `CLASSIFY_MAX_CALLS` (лимит вызовов API за запуск процесса) и `CLASSIFY_MODEL` (по умолчанию `claude-haiku-5-5`) передаются в контейнер pass-through: **пустое значение роняет контейнер на старте** (`Invalid CLASSIFY_MAX_CALLS`), поэтому ненужную строку удалять, а не обнулять. Классификация стартует после прохода обложек. Кэш ответов — `/mnt/data/appdata/ttrpg-map-viewer/.classification/`, живёт в томе и повторно те же карты не оплачивает; смена модели без поднятия версии промпта в коде viewer-а отдаст старые ответы из кэша. Статус (в образе нет curl):
+
+```bash
+docker exec ttrpg-map-viewer bun -e 'fetch("http://127.0.0.1:3000/internal/status").then(r=>r.json()).then(j=>console.log(JSON.stringify(j.classification,null,2)))'
+```
+
+Ожидаемо `state: "enabled"`, `calls` растёт до лимита, `stoppedReason: null`; при `state: "stopped"` в `stoppedReason` текст ошибки API. Ключ выпущен в отдельном workspace Anthropic Console со spend limit.
+
+### Бэкапы (Backrest/restic)
+
+| Репозиторий | rclone remote                                         | Объём  | Retention                      | Prune        |
+| ----------- | ----------------------------------------------------- | ------ | ------------------------------ | ------------ |
+| Dropbox     | `dropbox:backups`                                     | ~10 ГБ | daily 7 / weekly 4 / monthly 2 | раз в неделю |
+| StorageBox  | `ftp-backup:domains/949745329.xyz/public_ftp/backup/` | 1 ТБ   | daily 7 / weekly 4 / monthly 6 | раз в месяц  |
+
+Оба плана бэкапят только `/backup/appdata` — 5.1 ГБ на диске, 233 МБ после
+excludes, 108 МБ на удалённом хранилище (restic жмёт 2.18×).
+**`/mnt/data/users` не бэкапится ни одним планом** — маунт `/backup/users:ro` в
+контейнере есть, но в планах не используется.
+
+Конфиг планов — `appdata/backrest/config/config.json` (в git не лежит, при правке
+снаружи: `docker stop backrest` → `docker cp` → `docker start`; backrest сам
+складывает прошлые версии в `config.json.bak.*`).
+
+**Дропбоксовые 10 ГБ — узкое место.** 2026-09-23 квота кончилась: снапшот 31.08
+затянул `appdata/ai-gateway/ollama` (3.1 ГБ весов моделей, сервис давно удалён) и
+залип в monthly-бакете на полгода, плюс `home-assistant_v2.db` (326 МБ) целиком
+переписывается каждый день и каждый дневной снапшот приносил сотни новых мегабайт.
+Полный репозиторий не в состоянии почистить себя сам: restic не может записать даже
+lock-файл, всё падает с `path/insufficient_space`, а значит prune не проходит —
+дедлок. Вылечено пересозданием репо (`rclone purge dropbox:backups` + `restic init`,
+история осталась на StorageBox), GUID нового репо прописан в конфиг, monthly
+срезано до 2, prune переведён на недельный. Итог: снапшот 823 → 233 МБ,
+репозиторий 7.16 ГБ → 108 МБ, на Dropbox свободно 7.05 из 9.88 ГБ.
+
+Что в excludes и почему: `stash/config/generated` + `blobs` (превью и спрайты,
+3.4 ГБ), `stash/config/{ffmpeg,ffprobe,*.zip}` (206 МБ — stash качает их сам при
+старте), `homeassistant/home-assistant_v2.db*` (recorder-телеметрия; копия с живой
+sqlite всё равно несогласованная, конфиг HA лежит в `.storage` и yaml),
+`transmission-omg/resume`, `jellyfin` metadata/cache, `adguard/work`,
+`opds-generator`, кэши и логи.
+
+Проверка состояния. Всё делается изнутри контейнера: rclone.conf смонтирован
+только там, а `restic` лежит в образе. Переменные `RESTIC_*` в контейнере не
+заданы — передавать через `docker exec -e` (пароль репозитория — в
+`config.json`):
+
+```bash
+docker exec backrest rclone about dropbox:        # сколько свободно
+docker exec -e RESTIC_PASSWORD=<пароль> -e RESTIC_REPOSITORY=rclone:dropbox:backups \
+  backrest restic snapshots --no-lock --compact   # колонка размеров ровная?
+```
+
+Выброс в колонке размеров = что-то крупное проскочило мимо excludes; именно так и
+нашёлся снапшот с моделями Ollama. Разложить толстый снапшот по каталогам:
+`restic ls -l --no-lock <id>` и просуммировать размеры по второму уровню пути.
+
+`--no-lock` обязателен, если репо уже полон: иначе restic упрётся в запись
+lock-файла и не выполнит даже чтение. Операции backrest в контейнере при этом
+идут своим чередом — команды выше репозиторий не блокируют, но запускать их
+одновременно с бэкапом по расписанию (03:00) не стоит.
 
 ### Сетевые шары (Samba)
 
@@ -204,14 +284,60 @@ sudo mdadm --detail /dev/md0
 | users/andrew/photos |                    | a.photos.home.local  | auth   |
 | users/yuliia/       | y.files.home.local | files.home.local     | auth   |
 | users/yuliia/photos |                    | y.photos.home.local  | auth   |
+| backups/timemachine/andrew | home.local → `TimeMachine-andrew` |  | auth, Time Machine |
+| backups/timemachine/yuliia | home.local → `TimeMachine-yuliia` |  | auth, Time Machine |
+
+### Time Machine (SMB)
+
+Бэкапы макбуков идут в тот же контейнер `samba`, отдельных сервисов нет. Три части:
+
+- **Шары** — `services/samba/timemachine.conf`, подключается в smb.conf через `-I` в compose. Шара на пользователя, `valid users` совпадает с `SAMBA_USER_*` из `.env`. `fruit:time machine max size = 1T` — квота: Time Machine видит её как размер диска и без неё заполняет весь RAID, прежде чем начнёт удалять старые копии. Квота задана в файле, а не в `.env`: include-файл Samba переменных окружения не раскрывает.
+- **mDNS-анонс** — `scripts/avahi/timemachine.service`, ставится в `/etc/avahi/services/` шагом `04-setup-avahi.sh` (Avahi — хостовый сервис). Записи `_adisk._tcp` с `adVN=<имя шары>` показывают диски в System Settings → Time Machine без ручного монтирования; `_smb._tcp` показывает сервер в Finder → Network; `_device-info` даёт иконку Time Capsule. Переименовал шару — поправь `adVN=` и перезапусти шаг.
+- **Данные** — `/mnt/data/backups/timemachine/<user>/<Mac>.sparsebundle`, владелец `1000:1000`. В restic не входят и не должны: это сами бэкапы.
+
+Дефолтный smb.conf образа `dperson/samba` уже содержит `fruit:time machine = yes` в `[global]`, поэтому любая шара контейнера технически принимает Time Machine; квота и анонс есть только у двух шар выше.
+
+Проверка с мака: `dns-sd -L home _adisk._tcp local` показывает `dk0=`/`dk1=`; с сервера `docker exec samba smbclient -L localhost -U andrew%<пароль>` показывает `TimeMachine-andrew`. Подключение: System Settings → Time Machine → Add Backup Disk → `TimeMachine-<user> on home`, логин — пользователь Samba. Или из терминала: `sudo tmutil setdestination -a 'smb://andrew:<пароль>@home.local/TimeMachine-andrew'`.
 
 ### Syncthing
 
 - **Receive Only папки должны иметь `Ignore Permissions = on`.** Файлы пишутся внутри контейнера от `root:root` (PUID/PGID из compose эта сборка не применяет), а permission-биты приходят с macOS-источника и не совпадают. Без Ignore Permissions Syncthing помечает каждый файл как «Locally Changed» (видно по сотням items с суммарным размером ~0 B) и в режиме Receive Only **застревает на полпути**, не докачивая остальное.
 - Фикс застрявшей папки: Edit → Advanced → `Ignore Permissions` → Save → **Revert Local Changes** → дождаться, пока Local State догонит Global State.
-- **Состав папок (все пять — Receive Only, `Ignore Permissions = Yes`):** BookLibrary → `/public/library`, TTRPG → `/public/ttrpg` (оба внутри `${DATA_PATH}/public`); Documents, Knowledge base, TTRPG Obsidian → `/data/documents`, `/data/knowledge-base`, `/data/ttrpg` (внутри `${DATA_PATH}/users/andrew/sync`). Партнёры: MacBook Pro, MBP2026Pro, NothingPhone. Receive Only означает, что сервер только принимает изменения и **сам партнёрам ничего не отправляет** — при работах с деревом данных сценарий «сервер разослал удаление» этим закрыт.
+- **Папки и партнёры настраиваются вручную в UI** — актуальный список смотреть на сервере: `docker exec syncthing grep -o '<folder id=[^>]*>' /var/syncthing/config/config.xml`. Правило: все папки на сервере — **Receive Only**. Сервер только принимает изменения и сам партнёрам ничего не отправляет, поэтому при работах с деревом данных сценарий «сервер разослал удаление» закрыт. Каталог, который не входит ни в одну папку, Syncthing не трогает, и сервер может писать в него сам.
 - **`.stignore` для точки монтирования `rpg-guides`.** `opds-generator` монтирует `public/ttrpg/rpg-guides` внутрь `/books/rpg-guides`, то есть внутрь смонтированной только для чтения `public/library`. Каталог-приёмник обязан физически существовать в `library`, иначе контейнер не стартует (`error mounting ... read-only file system`). Но для Syncthing он чужеродный: 2026-08-18 папка BookLibrary его удалила, и сервис перестал подниматься. Решение — `/mnt/data/public/library/.stignore` со строкой `/rpg-guides`: Syncthing перестаёт видеть каталог (в панели папки появляется «Reduced by ignore patterns»), метка `Local Additions` не возникает, а `Revert Local Changes` его не сносит. Файл `.stignore` не синхронизируется и локален для этой машины.
 - **`Revert Local Changes` в Receive Only-папке уничтожает всё, чего нет у партнёра** — включая каталоги, созданные на сервере под точки монтирования. Не нажимать, не убедившись, что в папке нет ничего только-локального.
+
+## Наблюдение за контейнерами
+
+`container-drift-watch.timer` запускает `scripts/container-drift-watch.sh` каждые
+пять минут. Скрипт хранит предыдущие image ID и `RestartCount` в
+`/var/lib/container-drift-watch/state.json`. Рост счётчика или смена image ID
+посылает POST в локальный Home Assistant webhook; автоматизация
+`container_drift.yaml` отправляет push через `notify.mobile_app_nothingphone`.
+Один рестарт уже считается событием. Запись контейнера, которого нет в
+`docker ps -a`, хранится 24 часа с последним временем наблюдения. TTL считается
+только пока watcher видит контейнер отсутствующим: присутствующий контейнер всегда
+сравнивается с сохранённым состоянием, даже после паузы watcher дольше 24 часов.
+Если отсутствующий контейнер не вернётся за 24 часа, запись удаляется, и его позднее
+возвращение становится новой тихой базой.
+
+Проверка: `systemctl status container-drift-watch.timer`; журнал:
+`journalctl -t container-drift-watch -f`. Для разового обзора всех контейнеров:
+`./scripts/docker/status.sh` — там есть `STATE`, `RestartCount`, последний exit code,
+короткий image ID и время создания image.
+
+Для активации на уже работающем сервере выполните
+`./scripts/setup/13-setup-container-drift-watch.sh`, затем выкатите и перезапустите
+`homeassistant` или перезагрузите automations. После этого один раз проверьте push
+вручную: `curl -X POST -H 'Content-Type: application/json' -d '{"container":"manual-test","event":"image","message":"Container drift test"}' http://127.0.0.1:8123/api/webhook/homelab-container-drift`.
+Home Assistant отвечает `200` даже для незарегистрированного webhook, поэтому этот
+шаг подтверждается уведомлением на телефоне. Чтобы начать тихую базу заново,
+выполните `sudo rm /var/lib/container-drift-watch/state.json`; следующий tick не
+посылает уведомления.
+
+Dozzle alerts не используются. Docker events могут сообщить о `die`, но не отличают
+обычный recreate от смены image, не имеют cooldown для crash loop и требуют
+сохраняемого `/data` для правил. Timer покрывает оба сигнала одним state file.
 
 ## Сеть
 
@@ -220,7 +346,7 @@ sudo mdadm --detail /dev/md0
 | Уровень    | Домен              | Протокол | Механизм                       |
 | ---------- | ------------------ | -------- | ------------------------------ |
 | Локальный  | `*.home.local`     | HTTP     | mDNS через Avahi (системный)   |
-| Локальный  | `*.1218217.xyz`    | HTTPS    | Split-horizon DNS (AdGuard Home) + Let's Encrypt (Cloudflare DNS challenge) |
+| Локальный  | `*.1218217.xyz`    | HTTPS    | Split-horizon DNS (AdGuard Home) + Let's Encrypt (Cloudflare DNS challenge). Только для клиентов AdGuard, сейчас это сам сервер; остальные домашние устройства идут через Cloudflare — см. «Домашний доступ к `*.1218217.xyz`» |
 | Внешний    | `*.1218217.xyz`    | HTTPS    | Cloudflare Tunnel → Authelia    |
 
 ### Инфраструктурные компоненты
@@ -228,16 +354,17 @@ sudo mdadm --detail /dev/md0
 - **Traefik v3** — reverse proxy, auto-discovery сервисов через Docker labels
 - **Authelia** — SSO аутентификация (forwardAuth middleware `authelia@docker` для Traefik)
 - **HTTP Basic Auth** — общий middleware `basic-auth@docker` (определён на контейнере traefik, креды в `.env` → `BASIC_AUTH_USERS`). Для feed-клиентов (OPDS/подкасты: `opds`, `opml`, `ytpod`), которые не проходят SSO-редирект Authelia — подписка через `user:pass@host`
-- **Cloudflared** — Cloudflare Tunnel для внешнего доступа
+- **Cloudflared** — Cloudflare Tunnel для внешнего доступа. В Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON
 - **AdGuard Home** — DNS + блокировка рекламы + split-horizon для локального HTTPS
 - **Avahi** — mDNS для `*.home.local` (системный сервис, не Docker)
 - **Tailscale** — mesh VPN (WireGuard) для удалённого SSH-доступа к хосту. Host-сервис, не Docker (как NUT). См. раздел «Tailscale» ниже
 
-### Важные настройки
+### Домашний доступ к `*.1218217.xyz`
 
-- Все Docker-сервисы в сети `traefik-net`
-- Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON
-- Homepage + Docker socket требует `user: root`
+- **Дома ноутбук ходит на `*.1218217.xyz` через Cloudflare.** Его DNS — Tailscale (NextDNS) и роутер, оба отдают IP Cloudflare. Трафик упирается в отдачу домашнего канала (замер 2026-11-05: 4–5 Мбит/с). Видео в stash из-за этого подвисает на HLS 720p (`qp 20`, до 7 Мбит/с). Через `http://stash.home.local` тот же поток идёт без простоев, сегмент качается ~0,3 с.
+- **Редирект домашних браузеров на `*.home.local`.** Контейнер `home-redirect-watch` узнаёт публичный IP сервера и пишет `services/traefik/config/dynamic/home-redirect.yml` (вне git). Traefik редиректит запрос, когда `Cf-Connecting-Ip` равен этому IP и браузер открывает страницу (`Sec-Fetch-Dest: document`). Интервал обновления и список сервисов (`HOME_REDIRECT_SERVICES`) заданы в `services/traefik/docker-compose.yml`. Добавлять только сервисы, которые открывают в браузере. `auth` держать вне списка: редирект может сломать вход через Authelia (не проверялось).
+- **Редирект загрузок эпизодов ytpod.** Второй роутер `home-redirect-downloads` уводит запросы `/transcode_media/` с `ytpod.1218217.xyz` на `http://192.168.1.41` (`HOME_REDIRECT_DOWNLOADS_HOST`; роутер `ytpod-lan` в compose ytpod принимает этот Host) для домашнего IP, без условия `Sec-Fetch-Dest` (подкаст-приложение его не шлёт). Список сервисов — `HOME_REDIRECT_DOWNLOADS`. Через Cloudflare загрузка упирается в ~500 КБ/с. Адрес — IP, а не `.home.local`: Android-приложения не резолвят `.local` (AntennaPod: `Unable to resolve host`). Приложение обязано пройти редирект с HTTPS на HTTP; загрузка дома перестала стартовать → убрать `ytpod` из `HOME_REDIRECT_DOWNLOADS`.
+- **Откат редиректа.** До следующего деплоя `traefik`: `docker stop home-redirect-watch` и удалить файл. Насовсем: убрать сервис `home-redirect-watch` из compose, `docker rm -f home-redirect-watch` и удалить файл.
 
 ### DNS хоста (netplan + systemd-resolved)
 
@@ -265,19 +392,29 @@ network:
 
 - **Почему wildcard, а не имя интерфейса:** при миграции на другое железо имя меняется (`eno1` → `enpXsY` и т.п.), хардкод имени оставил бы сервер без статики и DNS. `match: name: "en*"` совпадает с любым Ethernet-именем Ubuntu 24.04.
 - **Двойной NIC на AOOSTAR.** Под `en*` подпадают оба onboard 2.5GbE: `eno1` (активный, кабель здесь) и `enp2s0` (резерв, без линка). Любой USB-Ethernet (`enxXXXX`) тоже совпал бы. `.41` пропишется на все совпавшие порты — пока кабель воткнут в **один** порт, конфликта нет (осознанный компромисс). Держать линк в одном onboard-порту.
+- **`network-online` ждёт любой один порт.** Netplan пишет `/run/systemd/system/systemd-networkd-wait-online.service.d/10-netplan.conf`, который требует линк на каждом совпавшем порту. `enp2s0` без кабеля его не получает: wait-online падал по таймауту через 2 минуты, и Docker стартовал на 2 минуты позже загрузки. `bootstrap.sh` (`configure_network_wait_online`) кладёт `/etc/systemd/system/systemd-networkd-wait-online.service.d/90-homelab.conf` с `--any -o routable`. Проверка после перезагрузки: `systemd-analyze critical-chain docker.service` — `network-online.target` в первые секунды, не `@2min`.
 - **EEE-off** (`nic-tuning.service`) резолвит активный интерфейс в рантайме по дефолтному маршруту (`ip route show default`) — тоже без привязки к имени.
 
-`1.1.1.1` — строгий fallback (только когда AdGuard недоступен), задаётся через drop-in `/etc/systemd/resolved.conf.d/fallback.conf`:
+`1.1.1.1` — fallback, задаётся через drop-in `/etc/systemd/resolved.conf.d/fallback.conf`:
 
 ```ini
 [Resolve]
 FallbackDNS=1.1.1.1 1.0.0.1
 ```
 
+- **Fallback не спасает от остановленного AdGuard.** systemd-resolved берёт `FallbackDNS` только когда DNS-серверов не задано вообще, а не когда `127.0.0.1` не отвечает. Пока контейнер `adguard` остановлен, на хосте не работает резолв, в том числе `git pull` внутри `ship.sh`. Поэтому `stop.sh adguard` перед `ship.sh adguard` не делать; если остановлен — сначала `./scripts/docker/deploy.sh adguard` на сервере.
 - **Не добавлять `1.1.1.1` в `nameservers.addresses`** — systemd-resolved считает все адреса списка равноправными и ротирует их, из-за чего часть запросов уходит мимо AdGuard (split-horizon ломается непредсказуемо).
 - **`accept-ra: false`** убирает третий DNS-сервер (`fe80::...`), который роутер навязывает по IPv6 Router Advertisement. Без него `resolvectl status` показывает на интерфейсе 3 DNS вместо одного.
 - Применение: `sudo netplan apply && sudo systemctl restart systemd-resolved`.
 - Проверка: `resolvectl status` → на активном Link (имя зависит от железа, см. `ip -br addr`) должно быть `DNS Servers: 127.0.0.1`, в Global — `Fallback DNS Servers: 1.1.1.1 1.0.0.1`. `resolvectl query dns.1218217.xyz` должен вернуть локальный `192.168.1.41`. Офлайн (без линка) локальный резолв проверяется напрямую: `dig @127.0.0.1 dns.1218217.xyz +short` → `192.168.1.41`.
+
+### AdGuard Home: клиенты и списки фильтров
+
+- **Клиент — только сам сервер.** Роутер не раздаёт `192.168.1.41`: с ним не работают приложения Kaufland и Tesco, а второй DNS роутер задать не позволяет. Поэтому остальные домашние устройства ходят на `*.1218217.xyz` через Cloudflare — см. «Домашний доступ к `*.1218217.xyz`».
+- **OOM при обновлении фильтров.** Во время ежесуточного обновления старый и новый наборы правил лежат в памяти одновременно. При лимите 512M контейнер убивался (exit 137, 10.2026). Проверка: `journalctl -k | grep -i "Killed process.*AdGuardHome"`.
+- **Выбор списков (10.2026):** OISD Big почти целиком покрыт HaGeZi Pro + TIF. Steven Black и PhishTank/OpenPhish дают мало уникальных доменов. Полный HaGeZi TIF (~2,2 млн правил, 75% всех) заменён на TIF Medium ради памяти. Текущий набор: `docker exec adguard sed -n "/^filters:/,/^whitelist_filters:/p" /opt/adguardhome/conf/AdGuardHome.yaml` или веб-интерфейс.
+- **Регион SK/CZ:** DNS-списка нет. Встроенную рекламу на сайтах убирает только uBlock Origin + «EasyList Czech and Slovak».
+- **Правка конфига без sudo:** `AdGuardHome.yaml` принадлежит root, и AdGuard перезаписывает его при остановке. Порядок: остановить контейнер, править через временный контейнер с томом `appdata/adguard` (`docker run --rm --entrypoint sh -v /opt/homelab/appdata/adguard:/a adguard/adguardhome:latest ...`), сразу запустить `deploy.sh adguard`.
 
 ### Tailscale (mesh VPN)
 
@@ -292,16 +429,45 @@ FallbackDNS=1.1.1.1 1.0.0.1
 | Exit node      | выкл | `TS_ADVERTISE_EXIT_NODE=false` |
 
 - **`accept-dns=false` обязательно.** С `accept-dns=true` Tailscale перехватывает `/etc/resolv.conf` (`nameserver 100.100.100.100`, MagicDNS) и хост начинает резолвить в обход AdGuard → ломается split-horizon для `*.1218217.xyz` (всё, что читает resolv.conf напрямую — приложения, Docker-контейнеры — получает публичный IP вместо `192.168.1.41`). Серверу MagicDNS не нужен. При `false` `/etc/resolv.conf` остаётся managed by systemd-resolved (`nameserver 127.0.0.1`).
-- **Tailscale SSH и ACL.** Подключение управляется политикой tailnet (Access Controls), а не файлами на хосте. Дефолтная политика содержит `ssh` с `action: "check"` — при входе бывает разовая браузер-проверка. Если доступ отклоняется — нужно добавить `ssh`-правило в админке (https://login.tailscale.com/admin/acls); серверным скриптом это не воспроизводится.
+- **Tailscale SSH и ACL.** Подключение управляется политикой tailnet (Access Controls), а не файлами на хосте. Дефолтная политика содержит `ssh` с `action: "check"` — при входе бывает разовая браузер-проверка. `scripts/local/hl` ограничивает время предварительной проверки подключения; при её сбое выводит ошибки SSH и указывает браузерную проверку как возможную причину. Если доступ отклоняется — нужно добавить `ssh`-правило в админке (https://login.tailscale.com/admin/acls); серверным скриптом это не воспроизводится.
 - **Аутентификация интерактивная** (без auth-key): при первом `tailscale up` печатается URL для входа в браузере. Auth-key намеренно не используем — нет секрета в репо и нечему протухать.
 - Проверка: `tailscale status`; `sudo tailscale debug prefs | grep -E '"RunSSH"|"CorpDNS"|"AdvertiseRoutes"'` → `RunSSH: true`, `CorpDNS: false`, `AdvertiseRoutes: null`.
 
 **Граница доверия.** tailnet — single-user (только свои устройства, без shared nodes), это **доверенная зона**. Поэтому: SSH к `home` гарантируется членством в tailnet (не зависит от UFW `:22` key-auth); прямой доступ к Traefik по tailnet-IP `100.78.130.93` (включая `:80` без Authelia) приемлем как diagnostic/admin путь. Executor доступен только из tailnet: контейнер слушает на loopback `127.0.0.1:4400`, без Traefik и Cloudflare; Tailscale Serve принимает tailnet HTTPS на `:4443`. Основной удалённый доступ к остальным сервисам — через Cloudflare (`*.1218217.xyz`).
 
-**Executor.** Первый запуск, строго по порядку: `./scripts/docker/deploy.sh executor` → `./scripts/setup/10-setup-tailscale.sh` (настраивает Serve; `deploy.sh` этого не делает, без шага URL не отвечает) → сразу открой `https://home.tailc9825c.ts.net:4443` и заверши настройку: первый пользователь, завершивший setup, становится owner. Весь `/app/data` хранится в `appdata/executor/data` и бэкапится Backrest вместе с базой и сгенерированным `encryption.key`; потеря ключа делает сохранённые credentials нечитаемыми. Обновление beta-образа: `./scripts/docker/stop.sh executor` → скопируй `appdata/executor/data` при остановленном контейнере (копия работающей базы может быть несогласованной) → смени pinned tag → `./scripts/docker/deploy.sh executor`.
+**Executor.** Первый запуск с ноутбука, строго по порядку: `./scripts/local/ship.sh executor` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` (настраивает Serve, спрашивает пароль sudo; `ship.sh` этого не делает, без шага URL не отвечает) → сразу открой `https://home.tailc9825c.ts.net:4443` и заверши настройку: первый пользователь, завершивший setup, становится owner. Весь `/app/data` хранится в `appdata/executor/data` и бэкапится Backrest вместе с базой и сгенерированным `encryption.key`; потеря ключа делает сохранённые credentials нечитаемыми. Обновление beta-образа: `./scripts/docker/stop.sh executor` → скопируй `appdata/executor/data` при остановленном контейнере (копия работающей базы может быть несогласованной) → смени pinned tag → `./scripts/docker/deploy.sh executor`.
 
 **Грабли:**
 
 - **НЕ анонсировать маршрут, содержащий собственный IP сервера** (`--advertise-routes=192.168.1.41/32` и т.п.). Самореферентный subnet-route: Tailscale на хосте перехватывает трафик к этому IP и **ломает локальный доступ LAN-клиентов** (TCP-коннект есть, ответы сервера не доходят — `:443` виснет на ServerHello). Доступ к серверу по tailnet берётся через его tailnet-IP напрямую — subnet-router для этого не нужен. Если когда-нибудь понадобится доступ к **другим** LAN-устройствам — анонсировать `192.168.1.0/24` (НЕ свой IP) и не принимать маршрут на домашних устройствах.
 - **macOS: `tailscale down` не выгружает сетевое расширение.** Остаточный extension может глотать входящий TLS к LAN-серверу (симптом: `:443` к `192.168.1.41` виснет на ServerHello, при этом `:80` и `ping` работают). Полный сброс — Quit приложения Tailscale + перезагрузка мака.
 - Терминология: «Tailscale split-DNS» (роутинг домена на nameserver в админке tailnet) ≠ «AdGuard split-horizon» (LAN-резолв `*.1218217.xyz` → `192.168.1.41`). Последний живёт в AdGuard и этим разделом не управляется.
+
+## Agent VM (Incus)
+
+**VM `agents` — место для herdr и агентов.** Агенты работают в VM, а не на хосте: пользователь хоста состоит в группе `docker`, и песочница на самом хосте обходится через `docker.sock`. Setup: `scripts/setup/14-setup-agent-vm.sh`, переменные `AGENT_VM_*` в `config.sh`.
+
+| Параметр | Значение |
+| -------- | -------- |
+| Гипервизор | Incus 6.0 (apt), QEMU/KVM, storage pool `default` (dir, на SSD) |
+| VM | `agents`: Ubuntu 24.04, 8 vCPU, 12 ГБ RAM, 60 ГБ, автозапуск |
+| Сеть | мост `incusbr0` `10.218.0.1/24`, NAT; VM — `10.218.0.10` |
+| Пользователь в VM | `agent` (sudo без пароля), shell `zsh` |
+| Диски хоста в VM | нет |
+
+- **Команда в VM:** `incus exec agents -- sudo -iu agent <команда>` (группа `incus-admin`, sudo на хосте не нужен). Многострочный скрипт подаётся через stdin: `./scripts/local/hl 'incus exec agents -- sudo -iu agent bash -s' < script.sh` — `hl` склеивает переводы строк в аргументе.
+- **Кто что ставит:** homelab отвечает за коробку (Incus, сеть, VM, бинарь `chezmoi`). Содержимое — herdr, nono, плагины, скиллы — ставит chezmoi-роль из my-mac-setup ([#250](https://github.com/Seigiard/my-mac-setup/issues/250)), шаг применяет её при непустом `AGENT_VM_CHEZMOI_ROLE`.
+- **Изоляция от хоста — два слоя.** UFW: `deny in on incusbr0` перед общими `allow` из `bootstrap.sh` и `route deny` на приватные сети. Incus: ACL `agents-egress` на мосту. Закрыты `10/8`, `172.16/12`, `192.168/16`, `169.254/16` и `100.64/10`. Последний обязателен: хост маскарадит трафик VM, и без запрета VM выходила бы в tailnet под адресом `home`.
+- **Изоляция проектов внутри VM — nono** (Landlock). Проверено на nono 0.82.0 (2026-11-30): агент, запущенный через `nono run --allow .`, читает свой каталог и получает `Permission denied` на соседний проект и `~/.ssh`.
+- **Проверка:** шаг 14 идемпотентен и заканчивается пробой из VM. `Isolation OK` = интернет есть, порты 22/53/80/445 хоста, LAN-адреса и роутера закрыты. `Connection refused` в пробе — ответ `reject` файрвола: на этих портах хост слушает.
+- **Бэкап — две части**, обе делает `scripts/agent-vm-backup.sh` по таймеру `agent-vm-backup.timer` (вс 04:30); аргумент `state` или `image` запускает одну.
+  - **`image`:** VM целиком в `/mnt/data/backups/incus/`, 3 последних файла (`AGENT_VM_BACKUP_*`). 3.8 ГБ, 8 минут (2026-11-30). Копия только дома, на RAID: в Dropbox-репозиторий (10 ГБ) она не помещается. Восстановление: `incus import <файл>`.
+  - **`state`:** ключи VM и входы агентов (`AGENT_VM_STATE_PATHS`) архивом в `appdata/agent-vm/state.tar.gz`. Оба плана Backrest бэкапят `appdata`, поэтому архив уходит в Dropbox и StorageBox без правки конфига Backrest. После нового входа агента в VM запустить `./scripts/agent-vm-backup.sh state` вручную, иначе он попадёт в архив только в воскресенье.
+- **Снапшоты** лежат на том же SSD, что и VM, и от его отказа не спасают. `base` — чистая VM сразу после установки. Перед рискованной работой: `incus snapshot create agents <имя>`, откат: `incus snapshot restore agents <имя>`.
+
+**Грабли:**
+
+- **DNS моста выключен (`port=0` в `raw.dnsmasq`).** Порт 53 хоста занят AdGuard, и dnsmasq моста иначе не стартует (`failed to create listening socket … Address already in use`); одного `dns.mode=none` в Incus 6.0 мало. VM получает `1.1.1.1` по DHCP и поэтому видит `*.1218217.xyz` снаружи, через Cloudflare.
+- **Login-shell `agent` — zsh, а не bash.** PATH brew (`gh` и др.) и `GH_TOKEN` грузит `~/.zshenv` из роли my-mac-setup. Cloud-init создаёт пользователя до установки zsh, поэтому шаг 14 меняет shell после `chezmoi apply`. С bash `gh` в VM «не найден».
+- **`incus init` без терминала ждёт YAML из stdin и висит** — в скриптах и через `hl` добавлять `< /dev/null`.
+- **Без правил UFW у VM нет интернета** (`DEFAULT_FORWARD_POLICY="DROP"`). Сброс UFW (`ufw reset`) → перезапустить шаг 14.

@@ -63,6 +63,8 @@ DATA_PATH="${DATA_PATH:-/mnt/data}"
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
 
+source "$PROJECT_DIR/scripts/lib/config.sh"
+
 # -------------------------------------------
 # Install Docker
 # -------------------------------------------
@@ -128,7 +130,7 @@ create_directories() {
     mkdir -p "$DATA_PATH"/public/{movies,tv,music,.torrents-temp}
     mkdir -p "$DATA_PATH"/users/andrew/{files,photos,sync}
     mkdir -p "$DATA_PATH"/users/yuliia/{files,photos,sync}
-    mkdir -p "$DATA_PATH"/backups
+    mkdir -p "$DATA_PATH"/backups/timemachine/{andrew,yuliia}
 
     log_info "Directory structure created"
 }
@@ -191,8 +193,6 @@ configure_network() {
         log_info "[TEST] Skipping network configuration"
         return 0
     fi
-
-    source "$PROJECT_DIR/scripts/lib/config.sh"
 
     NETPLAN_FILE="/etc/netplan/01-netcfg.yaml"
 
@@ -264,6 +264,30 @@ EOF
     /usr/local/sbin/homelab-nic-tuning 2>/dev/null || log_warn "EEE not supported on active interface, skipping"
 
     log_info "NIC tuning configured"
+}
+
+# -------------------------------------------
+# Configure network-online wait
+# -------------------------------------------
+
+# netplan генерирует /run/.../10-netplan.conf, который ждёт `degraded` на каждом
+# порту под NET_INTERFACE_MATCH. Резервный порт без кабеля его не достигает:
+# wait-online падает по таймауту через 2 минуты, и всё, что After=network-online
+# (Docker), стартует с этой задержкой. Drop-in сортируется после netplan-ового и
+# ждёт любой один routable-линк, без имён портов.
+configure_network_wait_online() {
+    local drop_in_dir="/etc/systemd/system/systemd-networkd-wait-online.service.d"
+    local drop_in_file="$drop_in_dir/90-homelab.conf"
+
+    log_step "Making network-online wait for any one routable link..."
+    install -d -m 755 "$drop_in_dir"
+    cat > "$drop_in_file" << 'EOF'
+[Service]
+ExecStart=
+ExecStart=/lib/systemd/systemd-networkd-wait-online --any -o routable
+EOF
+    systemctl daemon-reload
+    log_info "network-online waits for any routable link"
 }
 
 # -------------------------------------------
@@ -406,6 +430,24 @@ EOF
 }
 
 # -------------------------------------------
+# Configure system journal
+# -------------------------------------------
+
+configure_journald() {
+    local drop_in_dir="/etc/systemd/journald.conf.d"
+    local drop_in_file="$drop_in_dir/90-homelab.conf"
+
+    log_step "Capping systemd journal usage at $JOURNALD_SYSTEM_MAX_USE..."
+    install -d -m 755 "$drop_in_dir"
+    cat > "$drop_in_file" << EOF
+[Journal]
+SystemMaxUse=$JOURNALD_SYSTEM_MAX_USE
+EOF
+    systemctl restart systemd-journald
+    log_info "systemd journal capped at $JOURNALD_SYSTEM_MAX_USE"
+}
+
+# -------------------------------------------
 # Main
 # -------------------------------------------
 
@@ -430,6 +472,7 @@ main() {
 
     print_header "Configuring network"
     configure_network
+    configure_network_wait_online
 
     print_header "Configuring firewall"
     configure_firewall
@@ -439,6 +482,9 @@ main() {
 
     print_header "Configuring SMART monitoring"
     configure_smartd
+
+    print_header "Configuring system journal"
+    configure_journald
 
     print_footer "Bootstrap completed!"
 

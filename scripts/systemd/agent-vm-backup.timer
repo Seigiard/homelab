@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly export of the agent VM to the RAID
+
+[Timer]
+OnCalendar=Sun 04:30
+Persistent=true
+Unit=agent-vm-backup.service
+
+[Install]
+WantedBy=timers.target

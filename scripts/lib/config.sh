@@ -27,6 +27,7 @@ export INSTALL_PATH="/opt/homelab"
 
 export HOSTNAME="home"
 export TIMEZONE="Europe/Bratislava"
+export JOURNALD_SYSTEM_MAX_USE="1G"
 
 # -------------------------------------------
 # Network (static IP)
@@ -80,6 +81,65 @@ export TS_ADVERTISE_ROUTES=""
 # port so it does not take over Traefik's port 443.
 export TS_EXECUTOR_SERVE_PORT="4443"
 export TS_EXECUTOR_SERVE_TARGET="http://127.0.0.1:4400"
+
+# -------------------------------------------
+# Agent VM (Incus/KVM — песочница для herdr и агентов)
+# -------------------------------------------
+
+# VM — граница между агентами и хостом: пользователь хоста состоит в группе
+# docker, поэтому любая песочница на самом хосте обходится через docker.sock.
+# Дисков хоста у VM нет; содержимое (herdr, nono, скиллы) ставит chezmoi-роль
+# из my-mac-setup, а не этот репозиторий.
+export AGENT_VM_NAME="agents"
+export AGENT_VM_IMAGE="images:ubuntu/24.04/cloud"
+export AGENT_VM_CPU="8"
+export AGENT_VM_MEMORY="12GiB"
+export AGENT_VM_DISK="60GiB"
+export AGENT_VM_USER="agent"
+
+# Фиксированная подсеть: адрес VM стоит в SSH-конфиге ноутбука (ProxyJump через хост).
+export AGENT_VM_BRIDGE="incusbr0"
+export AGENT_VM_BRIDGE_ADDR="10.218.0.1/24"
+export AGENT_VM_ADDR="10.218.0.10"
+
+# DNS раздаётся публичный: порт 53 хоста занят AdGuard, и VM не должна видеть
+# split-horizon ответы с LAN-адресами.
+export AGENT_VM_DNS="1.1.1.1,1.0.0.1"
+
+# Куда VM не ходит. 100.64.0.0/10 обязателен: хост маскарадит трафик VM, и без
+# запрета VM выходила бы в tailnet под адресом хоста.
+AGENT_VM_BLOCKED_CIDRS=(
+    "10.0.0.0/8"
+    "172.16.0.0/12"
+    "192.168.0.0/16"
+    "100.64.0.0/10"
+    "169.254.0.0/16"
+)
+
+# Еженедельный экспорт VM на RAID (scripts/agent-vm-backup.sh). Хранятся
+# последние AGENT_VM_BACKUP_KEEP файлов.
+export AGENT_VM_BACKUP_MOUNT="/mnt/data"
+export AGENT_VM_BACKUP_DIR="/mnt/data/backups/incus"
+export AGENT_VM_BACKUP_KEEP="3"
+
+# Невосстановимое состояние VM: ключи и входы агентов. Тот же скрипт кладёт их
+# архивом в appdata, откуда их забирают планы Backrest (Dropbox, StorageBox).
+# Пути — относительно дома AGENT_VM_USER; отсутствующие пропускаются.
+export AGENT_VM_STATE_DIR="/opt/homelab/appdata/agent-vm"
+AGENT_VM_STATE_PATHS=(
+    ".ssh/agents"
+    ".config/chezmoi/key.txt"
+    ".codex/auth.json"
+    ".claude/.credentials.json"
+    ".claude.json"
+    ".local/share/opencode/auth.json"
+    ".pi/agent/auth.json"
+)
+
+# chezmoi-роль my-mac-setup для VM (Seigiard/my-mac-setup#250). С пустым
+# значением шаг ставит только бинарь chezmoi.
+export AGENT_VM_CHEZMOI_ROLE="agents"
+export AGENT_VM_CHEZMOI_REPO="Seigiard/my-mac-setup"
 
 # -------------------------------------------
 # Fan sensors (AOOSTAR WTR Pro — Super-I/O IT8613E)

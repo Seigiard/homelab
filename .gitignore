@@ -28,6 +28,7 @@ appdata
 # Service runtime data (should be in appdata/)
 services/filebrowser/config/
 services/opds-generator/data/
+services/traefik/config/dynamic/home-redirect.yml*
 
 # SSL certificates (contain private keys)
 services/traefik/data/acme.json
@@ -38,3 +39,7 @@ services/authelia/config/users_database.yml
 
 services/backrest/gdrive-sa.json
 gdrive-sa.json
+.env.bak-*
+
+# Yazi plugin screenshots from upstream READMEs (not needed at runtime)
+dotfiles/.config/yazi/plugins/*/assets/

@@ -1,33 +1,47 @@
-server:
+http:
   port: 80
+
+server:
+  database:
+    path: /home/filebrowser/data/database.sqlite
   sources:
     - path: /srv/public
       name: "Public Files"
       config:
         defaultEnabled: true
+        defaultPermissions:
+          view: true
+          download: true
+          create: true
+          modify: true
+          delete: true
     - path: /srv/users
       name: "My Files"
       config:
         defaultEnabled: true
         createUserDir: true
+        defaultPermissions:
+          view: true
+          download: true
+          create: true
+          modify: true
+          delete: true
 
 userDefaults:
-  permissions:
-    admin: false
-    api: false
-    create: true
-    modify: true
-    delete: true
-    share: true
-    download: true
-    realtime: false
+  account:
+    permissions:
+      admin: false
+      api: false
+      share: true
+      realtime: false
 
 auth:
-  adminUsername: admin
   methods:
     proxy:
       enabled: true
+      # groupsClaim stays unset: Authelia sends Remote-Groups, and with an empty
+      # adminGroup syncing it would revoke admin on every external login.
       header: "Remote-User"
-      createUser: true
     password:
       enabled: false
+      adminUsername: admin
