@@ -141,6 +141,29 @@ done
 vm true || die "VM agent did not come up in 5 minutes: sudo incus console $AGENT_VM_NAME --show-log"
 vm cloud-init status --wait > /dev/null || die "cloud-init failed: sudo incus exec $AGENT_VM_NAME -- cloud-init status --long"
 
+# --- Tailnet: the VM's own tagged node ---
+# A tagged node gets only what the tailnet policy grants its tag. The bridge
+# rules above stay: they keep the VM from using the host's tailnet identity.
+TS_HOST_FQDN="${TS_HOSTNAME}.${TS_TAILNET_DOMAIN}"
+if [[ -n "$AGENT_VM_TS_TAG" ]]; then
+    TS_HOST_IP="$(tailscale ip -4 | head -1)"
+    [[ -n "$TS_HOST_IP" ]] || die "Host has no tailnet IP: run 10-setup-tailscale.sh first"
+
+    if ! vm bash -c 'command -v tailscale' > /dev/null 2>&1; then
+        log_step "Installing Tailscale in the VM..."
+        vm bash -c 'curl -fsSL https://tailscale.com/install.sh | sh' > /dev/null \
+            || die "Tailscale install failed in the VM"
+    fi
+
+    # accept-dns=false keeps the VM on public DNS, so the host name comes from /etc/hosts.
+    vm bash -c "sed -i '/ ${TS_HOST_FQDN}\$/d' /etc/hosts && echo '${TS_HOST_IP} ${TS_HOST_FQDN}' >> /etc/hosts"
+
+    log_step "Joining the tailnet as $AGENT_VM_TS_TAG (first run prints a login URL)..."
+    vm tailscale up --advertise-tags="$AGENT_VM_TS_TAG" --hostname="$AGENT_VM_NAME" \
+        --ssh=false --accept-dns=false --accept-routes=false \
+        || die "tailscale up failed in the VM: is $AGENT_VM_TS_TAG declared in tagOwners?"
+fi
+
 # --- Verify isolation from inside the VM ---
 log_step "Verifying network isolation..."
 vm curl -fsS -m 15 -o /dev/null https://github.com \
@@ -154,6 +177,18 @@ for target in "$BRIDGE_IP" "${NET_IP%/*}" "$NET_GATEWAY"; do
     done
 done
 log_info "Isolation OK: internet reachable; host, LAN and router are not"
+
+if [[ -n "$AGENT_VM_TS_TAG" ]]; then
+    vm curl -fsS -m 20 -o /dev/null "https://${TS_HOST_FQDN}:${TS_INFISICAL_SERVE_PORT}/api/status" \
+        || die "VM does not reach Infisical over the tailnet: check the grant for $AGENT_VM_TS_TAG"
+
+    for port in 22 80 443 "$TS_EXECUTOR_SERVE_PORT"; do
+        if vm timeout 4 bash -c "exec 3<>/dev/tcp/$TS_HOST_IP/$port" > /dev/null 2>&1 < /dev/null; then
+            die "ISOLATION BROKEN: VM reaches $TS_HOST_IP:$port over the tailnet"
+        fi
+    done
+    log_info "Tailnet OK: VM reaches Infisical :${TS_INFISICAL_SERVE_PORT} and nothing else on the host"
+fi
 
 # --- Weekly export to the RAID ---
 log_step "Installing the weekly VM export timer..."

@@ -118,7 +118,7 @@ NUT и Tailscale работают на хосте, вне Docker.
 
 - Команда в VM: `./scripts/local/hl 'incus exec agents -- sudo -iu agent <команда>'`. Скрипт в несколько строк — через stdin: `hl 'incus exec agents -- sudo -iu agent bash -s' < script.sh`.
 - homelab владеет коробкой (`14-setup-agent-vm.sh`, `AGENT_VM_*` в `config.sh`); содержимое VM ставит chezmoi-роль my-mac-setup.
-- VM закрыты хост, LAN, сети Docker и tailnet; диски хоста в неё не подключаются. Изменение сети или дисков VM заканчивается пробой изоляции — повторным запуском шага 14.
+- VM закрыты хост, LAN и сети Docker; диски хоста в неё не подключаются. В tailnet VM — отдельный узел `tag:agents`, которому политика tailnet открывает только Infisical `home:4444`; `home` тегом не помечать, иначе `hl` потеряет SSH. Изменение сети или дисков VM заканчивается пробой изоляции — повторным запуском шага 14.
 - Грабли (DNS моста, `incus init` и stdin, UFW) — `ENVIRONMENT.md` → «Agent VM (Incus)».
 </important>
 

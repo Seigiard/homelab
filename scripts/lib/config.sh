@@ -77,6 +77,9 @@ export TS_ADVERTISE_EXIT_NODE="false"
 # tailnet — анонсировать 192.168.1.0/24 (НЕ свой IP) и не принимать маршрут дома.
 export TS_ADVERTISE_ROUTES=""
 
+# MagicDNS-суффикс tailnet: имя хоста в нём — ${TS_HOSTNAME}.${TS_TAILNET_DOMAIN}.
+export TS_TAILNET_DOMAIN="tailc9825c.ts.net"
+
 # Tailscale Serve exposes Executor only on the tailnet, on a dedicated HTTPS
 # port so it does not take over Traefik's port 443.
 export TS_EXECUTOR_SERVE_PORT="4443"
@@ -119,6 +122,12 @@ AGENT_VM_BLOCKED_CIDRS=(
     "100.64.0.0/10"
     "169.254.0.0/16"
 )
+
+# Собственный узел VM в tailnet под этим тегом. Пусто = VM в tailnet не входит.
+# Что тегу доступно, решает политика tailnet (админка Tailscale → Access
+# controls): там ему открыт один порт Infisical. При политике «всем можно всё»
+# тег получил бы весь tailnet, поэтому шаг 14 проверяет закрытые порты пробой.
+export AGENT_VM_TS_TAG="tag:agents"
 
 # Еженедельный экспорт VM на RAID (scripts/agent-vm-backup.sh). Хранятся
 # последние AGENT_VM_BACKUP_KEEP файлов.
