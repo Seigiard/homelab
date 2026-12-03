@@ -82,7 +82,7 @@ Services are accessed via two domain patterns:
 
 - **Local HTTP:** `<name>.home.local` (mDNS via Avahi)
 - **Local/External HTTPS:** `<name>.1218217.xyz` (Let's Encrypt + Cloudflare Tunnel)
-- **Tailnet-only:** Executor at `https://home.tailc9825c.ts.net:4443` via Tailscale Serve
+- **Tailnet-only:** Executor at `https://home.tailc9825c.ts.net:4443` and Infisical at `https://home.tailc9825c.ts.net:4444` via Tailscale Serve
 
 > **Note:** Local HTTPS requires split-horizon DNS (AdGuard Home) to resolve `*.1218217.xyz` to local IP.
 > External access via Cloudflare Tunnel works independently.
@@ -112,6 +112,27 @@ upgrade the pinned beta image: `./scripts/docker/stop.sh executor`, copy
 `appdata/executor/data` while the container is stopped (a copy of a running
 database can be inconsistent), change the tag, then
 `./scripts/docker/deploy.sh executor`.
+
+### Infisical (tailnet only)
+
+Infisical is the self-hosted secrets server for dev containers. It is published
+the same way as Executor: a loopback-only container port (`127.0.0.1:4410`) and
+Tailscale Serve at `https://home.tailc9825c.ts.net:4444`.
+
+First start, from the laptop on `main`, in this order:
+
+1. Add `INFISICAL_ENCRYPTION_KEY`, `INFISICAL_AUTH_SECRET` and
+   `INFISICAL_DB_PASSWORD` to the server's `.env` (commands in `.env.example`).
+   Keep a copy of `INFISICAL_ENCRYPTION_KEY` outside the server: without it the
+   database cannot be decrypted.
+2. `./scripts/local/ship.sh infisical`
+3. `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` — applies the
+   Serve configuration and asks for the sudo password.
+4. Open `https://home.tailc9825c.ts.net:4444` and create the admin account at once.
+
+Data lives in `appdata/infisical/postgres` and `appdata/infisical/redis`.
+Backrest copies the Postgres directory while the database runs, so take a
+consistent copy with `docker exec infisical-db pg_dump -U infisical infisical`.
 
 ## Adding New Services
 
