@@ -82,6 +82,10 @@ export TS_ADVERTISE_ROUTES=""
 export TS_EXECUTOR_SERVE_PORT="4443"
 export TS_EXECUTOR_SERVE_TARGET="http://127.0.0.1:4400"
 
+# Infisical (secrets for dev containers) is tailnet-only for the same reason.
+export TS_INFISICAL_SERVE_PORT="4444"
+export TS_INFISICAL_SERVE_TARGET="http://127.0.0.1:4410"
+
 # -------------------------------------------
 # Agent VM (Incus/KVM — песочница для herdr и агентов)
 # -------------------------------------------

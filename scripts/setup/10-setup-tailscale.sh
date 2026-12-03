@@ -92,21 +92,28 @@ else
     log_warn "Prefs check failed — проверь: sudo tailscale debug prefs"
 fi
 
-# --- Serve Executor over tailnet HTTPS (idempotent) ---
-# Use a dedicated port: tailnet :443 remains Traefik's diagnostic endpoint.
-log_step "Serving Executor on tailnet HTTPS :${TS_EXECUTOR_SERVE_PORT}..."
-if sudo tailscale serve --bg --https="$TS_EXECUTOR_SERVE_PORT" "$TS_EXECUTOR_SERVE_TARGET"; then
-    SERVE_STATUS="$(sudo tailscale serve status 2>/dev/null || true)"
-    if grep -Fq ":${TS_EXECUTOR_SERVE_PORT}" <<< "$SERVE_STATUS" &&
-        grep -Fq "$TS_EXECUTOR_SERVE_TARGET" <<< "$SERVE_STATUS"; then
-        log_info "Executor Serve OK: :${TS_EXECUTOR_SERVE_PORT} -> ${TS_EXECUTOR_SERVE_TARGET}"
+# --- Serve tailnet-only services over HTTPS (idempotent) ---
+# Each service gets a dedicated port: tailnet :443 remains Traefik's diagnostic endpoint.
+serve_on_tailnet() {
+    local name="$1" port="$2" target="$3" serve_status
+
+    log_step "Serving ${name} on tailnet HTTPS :${port}..."
+    if sudo tailscale serve --bg --https="$port" "$target"; then
+        serve_status="$(sudo tailscale serve status 2>/dev/null || true)"
+        if grep -Fq ":${port}" <<< "$serve_status" &&
+            grep -Fq "$target" <<< "$serve_status"; then
+            log_info "${name} Serve OK: :${port} -> ${target}"
+        else
+            log_warn "${name} Serve check failed — проверь: sudo tailscale serve status"
+        fi
     else
-        log_warn "Executor Serve check failed — проверь: sudo tailscale serve status"
+        # Serve can be unavailable if tailscaled stopped after the login check.
+        log_warn "${name} Serve не настроен — проверь Tailscale и перезапусти шаг: $0"
     fi
-else
-    # Serve can be unavailable if tailscaled stopped after the login check.
-    log_warn "Executor Serve не настроен — проверь Tailscale и перезапусти шаг: $0"
-fi
+}
+
+serve_on_tailnet "Executor" "$TS_EXECUTOR_SERVE_PORT" "$TS_EXECUTOR_SERVE_TARGET"
+serve_on_tailnet "Infisical" "$TS_INFISICAL_SERVE_PORT" "$TS_INFISICAL_SERVE_TARGET"
 
 TS_IP="$(tailscale ip -4 2>/dev/null | head -1)"
 
@@ -114,4 +121,5 @@ log_info "Tailscale configured"
 [[ -n "$TS_IP" ]] && log_info "Tailnet IP: ${TS_IP}"
 log_info "SSH по tailnet: ssh ${USER}@${TS_HOSTNAME}"
 log_info "Executor: https://${TS_HOSTNAME}.tailc9825c.ts.net:${TS_EXECUTOR_SERVE_PORT}"
+log_info "Infisical: https://${TS_HOSTNAME}.tailc9825c.ts.net:${TS_INFISICAL_SERVE_PORT}"
 log_info "Verify: tailscale status; sudo tailscale serve status"
