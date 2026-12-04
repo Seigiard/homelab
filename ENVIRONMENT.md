@@ -228,8 +228,8 @@ docker exec ttrpg-map-viewer bun -e 'fetch("http://127.0.0.1:3000/internal/statu
 | Dropbox     | `dropbox:backups`                                     | ~10 ГБ | daily 7 / weekly 4 / monthly 2 | раз в неделю |
 | StorageBox  | `ftp-backup:domains/949745329.xyz/public_ftp/backup/` | 1 ТБ   | daily 7 / weekly 4 / monthly 6 | раз в месяц  |
 
-Оба плана бэкапят только `/backup/appdata` — 5.1 ГБ на диске, 233 МБ после
-excludes, 108 МБ на удалённом хранилище (restic жмёт 2.18×).
+Оба плана бэкапят только `/backup/appdata`. Снапшот после excludes — 323 МиБ
+(2026-12-04; в сентябре было 233 МБ, рост — `executor/data` ~99 МиБ).
 **`/mnt/data/users` не бэкапится ни одним планом** — маунт `/backup/users:ro` в
 контейнере есть, но в планах не используется.
 
@@ -258,7 +258,8 @@ lock-файл, всё падает с `path/insufficient_space`, а значит
 старте), `homeassistant/home-assistant_v2.db*` (recorder-телеметрия; копия с живой
 sqlite всё равно несогласованная, конфиг HA лежит в `.storage` и yaml),
 `transmission-omg/resume`, `jellyfin` metadata/cache, `adguard/work`,
-`opds-generator`, кэши и логи.
+`opds-generator`, кэши и логи, `infisical/postgres` (вместо файлов работающей
+базы в бэкап идёт дамп `infisical/dump/infisical.sql`, см. «Infisical»).
 
 Проверка состояния. Всё делается изнутри контейнера: rclone.conf смонтирован
 только там, а `restic` лежит в образе. Переменные `RESTIC_*` в контейнере не
@@ -442,7 +443,7 @@ FallbackDNS=1.1.1.1 1.0.0.1
 
 **Executor.** Первый запуск с ноутбука, строго по порядку: `./scripts/local/ship.sh executor` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` (настраивает Serve, спрашивает пароль sudo; `ship.sh` этого не делает, без шага URL не отвечает) → сразу открой `https://home.tailc9825c.ts.net:4443` и заверши настройку: первый пользователь, завершивший setup, становится owner. Весь `/app/data` хранится в `appdata/executor/data` и бэкапится Backrest вместе с базой и сгенерированным `encryption.key`; потеря ключа делает сохранённые credentials нечитаемыми. Обновление beta-образа: `./scripts/docker/stop.sh executor` → скопируй `appdata/executor/data` при остановленном контейнере (копия работающей базы может быть несогласованной) → смени pinned tag → `./scripts/docker/deploy.sh executor`.
 
-**Infisical.** Свой сервер секретов для dev-контейнеров, опубликован так же, как Executor: контейнер слушает `127.0.0.1:4410`, Tailscale Serve принимает tailnet HTTPS на `:4444` (`https://home.tailc9825c.ts.net:4444`), без Traefik и Cloudflare. Перед первым запуском добавить в серверный `.env` три значения: `INFISICAL_ENCRYPTION_KEY` и `INFISICAL_AUTH_SECRET` (`openssl rand -base64 32`), `INFISICAL_DB_PASSWORD` (`openssl rand -hex 24`: пароль попадает в URI базы). Без них compose останавливается с именем недостающей переменной. Дальше порядок тот же: `./scripts/local/ship.sh infisical` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` → открыть URL и сразу создать администратора. **`INFISICAL_ENCRYPTION_KEY` хранить ещё и вне сервера:** без него база не расшифровывается, а смена ключа останавливает контейнер на старте. Данные — `appdata/infisical/postgres` и `appdata/infisical/redis`. Backrest копирует каталог Postgres с работающей базы, такая копия может быть несогласованной; надёжная копия — `docker exec infisical-db pg_dump -U infisical infisical`. VM `agents` до Infisical пока не достаёт: tailnet для неё закрыт (см. «Agent VM (Incus)»).
+**Infisical.** Свой сервер секретов для dev-контейнеров, опубликован так же, как Executor: контейнер слушает `127.0.0.1:4410`, Tailscale Serve принимает tailnet HTTPS на `:4444` (`https://home.tailc9825c.ts.net:4444`), без Traefik и Cloudflare. Перед первым запуском добавить в серверный `.env` три значения: `INFISICAL_ENCRYPTION_KEY` и `INFISICAL_AUTH_SECRET` (`openssl rand -base64 32`), `INFISICAL_DB_PASSWORD` (`openssl rand -hex 24`: пароль попадает в URI базы). Без них compose останавливается с именем недостающей переменной. Дальше порядок тот же: `./scripts/local/ship.sh infisical` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` → открыть URL и сразу создать администратора. **`INFISICAL_ENCRYPTION_KEY` хранить ещё и вне сервера:** без него база не расшифровывается, а смена ключа останавливает контейнер на старте. Данные — `appdata/infisical/postgres` и `appdata/infisical/redis`. **Бэкап базы — дамп, не файлы:** sidecar `infisical-db-dump` каждый день в 02:45 (и при старте) пишет `pg_dump` в `appdata/infisical/dump/infisical.sql`, Backrest в 03:00 забирает его, а `infisical/postgres` исключён из обоих планов: копия файлов работающего Postgres может не восстановиться. Неудачный дамп оставляет прошлый файл и повторяется каждую минуту; контейнер становится `unhealthy`, если дамп старше 25 ч (`docker logs infisical-db-dump`). Восстановление: остановить `infisical`, поднять `infisical-db` на пустом каталоге `postgres` (образ создаст пустую базу), затем `docker exec -i infisical-db psql -v ON_ERROR_STOP=1 -U infisical -d infisical < appdata/infisical/dump/infisical.sql` и запустить `infisical` с тем же `INFISICAL_ENCRYPTION_KEY`. Проверено 2026-12-04 на чистом Postgres: 795 таблиц, число пользователей, проектов и секретов совпало. VM `agents` до Infisical пока не достаёт: tailnet для неё закрыт (см. «Agent VM (Incus)»).
 
 **Грабли:**
 
