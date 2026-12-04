@@ -86,6 +86,15 @@ Services are accessed via two domain patterns:
 > **Note:** Local HTTPS requires split-horizon DNS (AdGuard Home) to resolve `*.1218217.xyz` to local IP.
 > External access via Cloudflare Tunnel works independently.
 
+### Hermes Agent
+
+Hermes Agent (Nous Research) runs as a messaging gateway: the bot polls
+Telegram, so there is no inbound port and no web route. First run, in a server
+session: `docker exec -it hermes hermes setup` (provider, model, Telegram bot
+token and allowed user IDs), then `docker restart hermes`. The `hermes-db-dump`
+sidecar copies its SQLite databases to `appdata/hermes/dump` every night for
+Backrest. Details: `ENVIRONMENT.md` → "Hermes Agent".
+
 ### Executor (tailnet only)
 
 Executor is the self-hosted MCP credentials gateway. It is not connected to

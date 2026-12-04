@@ -246,7 +246,8 @@ sqlite всё равно несогласованная, конфиг HA леж�
 `opds-generator`, кэши и логи, `infisical/postgres` (вместо файлов работающей
 базы в бэкап идёт дамп `infisical/dump/infisical.sql`, см. «Infisical»),
 `executor/data/**/*.sqlite*` (вместо них — копии в `executor/dump/`, см.
-«Executor»).
+«Executor»), `hermes/data/**/*.db*` (вместо них — копии в `hermes/dump/`) и
+служебные каталоги Hermes, см. «Hermes Agent».
 
 Проверка состояния. Всё делается изнутри контейнера: rclone.conf смонтирован
 только там, а `restic` лежит в образе. Переменные `RESTIC_*` в контейнере не
@@ -330,6 +331,47 @@ Home Assistant отвечает `200` даже для незарегистрир
 Dozzle alerts не используются. Docker events могут сообщить о `die`, но не отличают
 обычный recreate от смены image, не имеют cooldown для crash loop и требуют
 сохраняемого `/data` для правил. Timer покрывает оба сигнала одним state file.
+
+## Hermes Agent
+
+Персональный агент Nous Research (`nousresearch/hermes-agent`, тег закреплён в
+compose). Работает как gateway мессенджеров: бот сам опрашивает Telegram, входящих
+портов нет, Traefik и Cloudflare не участвуют. Dashboard (`9119`) и
+OpenAI-совместимый API (`8642`) выключены.
+
+- **Данные:** `appdata/hermes/data` → `/opt/data`. Там `.env` (ключи провайдеров и
+  токен бота открытым текстом, `600`), `config.yaml`, `SOUL.md`, `memories/`,
+  `skills/`, `cron/` и SQLite-базы `state.db` (сессии и сообщения), `kanban.db`,
+  `response_store.db`, `runs_idempotency.db`, `cron/executions.db`. Права на
+  каталог выставляет сам образ: стартует root, переназначает пользователя
+  `hermes` на `PUID:PGID` и делает `chown`.
+- **Граница.** Команды агента (`terminal.backend: local`) выполняются внутри
+  контейнера; `docker.sock` не смонтирован. Изоляция слабее, чем у VM `agents`:
+  контейнер в обычной docker-сети и видит LAN, хост и сервисы на `*.home.local`
+  без Authelia. Доступ к боту — только по allowlist `TELEGRAM_ALLOWED_USERS` или
+  DM-pairing; `GATEWAY_ALLOW_ALL_USERS` не включать.
+- **Первая настройка** (интерактивно, запускает пользователь в серверной сессии):
+  `docker exec -it hermes hermes setup` — провайдер, модель, Telegram; затем
+  `docker restart hermes`. `docker exec` сам переключается на пользователя
+  `hermes`. Pairing тоже через `docker exec`: от root одобрение молча
+  игнорируется.
+- **Бэкап.** Базы в режиме WAL, поэтому в бэкап идут копии. Sidecar
+  `hermes-db-dump` (`services/hermes/db-dump/`, та же схема, что
+  `executor-db-dump`) при старте и каждый день в 02:45 копирует все `*.db` из
+  `data/` в `appdata/hermes/dump/` через SQLite backup API с `integrity_check`.
+  Каталоги, которые пропускает `hermes backup` (кэши, `installs`, `backups`,
+  `state-snapshots`, браузерные профили), sidecar не обходит. В обоих планах
+  Backrest исключены `hermes/data/**/*.db*`, `backups`, `state-snapshots`,
+  `checkpoints`, `installs`, `tools`, `runtime/provider-plugins`, браузерные
+  профили, `.venv`/`venv`, `__pycache__`; кэши и логи режут общие `iexcludes`.
+  На 2026-12-04 Hermes занимает в снапшоте 3.5 МиБ. `unhealthy` у sidecar —
+  последняя полная копия старше 25 ч, причина в `docker logs hermes-db-dump`.
+- **Восстановление:** `./scripts/docker/stop.sh hermes` → вернуть каталог
+  `data/` из снапшота → разложить файлы из `dump/` на их места в `data/` →
+  удалить рядом с ними `*.db-wal` и `*.db-shm` → `./scripts/docker/deploy.sh hermes`.
+  Два gateway на одном каталоге данных запускать нельзя.
+- **Обновление:** сменить тег в compose → `./scripts/local/ship.sh hermes`.
+  Пересборка sidecar — `rebuild.sh hermes` (перезапускает и сам Hermes).
 
 ## Сеть
 

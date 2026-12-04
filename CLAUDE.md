@@ -64,7 +64,7 @@ dotfiles/               # Симлинкуются в ~ при установк�
 ./scripts/setup/07-setup-ssh-key.sh     # любой шаг установки запускается отдельно
 ```
 
-**Образ с `build:` в compose (stash, sidecar `executor-db-dump`) `ship.sh` и `deploy.sh` не пересобирают**, если он уже есть на сервере. После правки его `Dockerfile` или скрипта: `./scripts/local/ship.sh svc`, затем `./scripts/local/hl './scripts/docker/rebuild.sh svc'`. `rebuild.sh` собирает с `--pull` (свежий базовый образ) и перезапускает все контейнеры сервиса: у `executor` — и сам Executor.
+**Образ с `build:` в compose (stash, sidecars `executor-db-dump` и `hermes-db-dump`) `ship.sh` и `deploy.sh` не пересобирают**, если он уже есть на сервере. После правки его `Dockerfile` или скрипта: `./scripts/local/ship.sh svc`, затем `./scripts/local/hl './scripts/docker/rebuild.sh svc'`. `rebuild.sh` собирает с `--pull` (свежий базовый образ) и перезапускает все контейнеры сервиса: у `executor` — и сам Executor.
 </important>
 
 <important if="you are working with disk space, journald, or Home Assistant hardware alerts">
@@ -112,6 +112,13 @@ NUT и Tailscale работают на хосте, вне Docker.
 - **Tailscale:** setup `10-setup-tailscale.sh`, переменные `TS_*` в `config.sh`, аутентификация интерактивная. Доступ с ноутбука: `./scripts/local/hl` (обёртка над `tailscale ssh seigiard@home`). **`accept-dns=false` обязательно** — с `true` Tailscale переписывает `/etc/resolv.conf` на MagicDNS и ломает split-horizon AdGuard.
 - **Executor** — только из tailnet: Tailscale Serve `https://home.tailc9825c.ts.net:4443` → `127.0.0.1:4400`, без Traefik и Cloudflare. Serve настраивает `10-setup-tailscale.sh`, не `ship.sh`; шагу нужен sudo с паролем — запускает пользователь. Первый, кто завершит setup, становится owner. DNS контейнера — `1.1.1.1`, мимо AdGuard: его списки трекеров блокировали `mcp.posthog.com` и ломали OAuth PostHog. `appdata/executor/data` хранит базу и ключ шифрования; перед обновлением beta-образа остановить контейнер (`stop.sh executor`), скопировать каталог, потом менять тег.
 - **Infisical** — сервер секретов для dev-контейнеров, опубликован как Executor: Serve `https://home.tailc9825c.ts.net:4444` → `127.0.0.1:4410`. Ключи `INFISICAL_*` — в серверном `.env`; потеря `INFISICAL_ENCRYPTION_KEY` делает базу нечитаемой. Первый запуск и бэкап — `ENVIRONMENT.md` → Tailscale → «Infisical».
+</important>
+
+<important if="you are working on Hermes Agent (the `hermes` service)">
+
+- Команды `hermes` (setup, pairing, config) — через `docker exec -it hermes hermes …`: шим переключает на пользователя `hermes`; от root одобрение pairing молча игнорируется.
+- Живые `*.db` в бэкап не идут: Backrest берёт копии sidecar `hermes-db-dump` из `appdata/hermes/dump`. Новый крупный каталог в `appdata/hermes/data` → проверить, не нужен ли он в excludes.
+- Подробности, граница изоляции, восстановление — `ENVIRONMENT.md` → «Hermes Agent».
 </important>
 
 <important if="you are working on the agent VM or Incus, or need to run a command inside the VM">
