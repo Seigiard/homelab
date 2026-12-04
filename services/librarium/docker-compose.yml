@@ -10,8 +10,8 @@ services:
     image: homelab/librarium:local
     container_name: librarium
     restart: unless-stopped
-    # Owner of the Syncthing folder: notes written here stay editable by Syncthing.
-    user: "${PUID:-1000}:${PGID:-1000}"
+    # Runs as root on purpose: Syncthing runs as root and creates synced notes
+    # as root:root, so a non-root Librarium could not edit them.
     environment:
       - TZ=${TZ:-Europe/Bratislava}
       - RUST_LOG=info
