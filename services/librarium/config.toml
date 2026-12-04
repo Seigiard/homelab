@@ -15,9 +15,18 @@ base_dir = "/vaults"
 index_exclusions = [".git", ".obsidian", ".trash", "node_modules", ".librarium", ".stfolder", ".stversions"]
 
 [auth]
-# Off on purpose: Authelia guards the only route, and both people share the
-# vault. Only Traefik shares a network with Librarium (librarium-net).
-enabled = false
+# Login is on even behind Authelia: with it off, per-person features
+# (favorites, preferences, groups) answer 401 and the UI bounces to a login
+# form that has no accounts behind it. Accounts: andrew (admin) and yuliia.
+enabled = true
+provider = "password"
+# First run only: creates "andrew" and writes a one-time password to
+# /data/first-run-credentials* (appdata/librarium).
+bootstrap_admin_username = "andrew"
+# jwt_secret comes from LIBRARIUM__AUTH__JWT_SECRET (server .env).
+min_password_length = 12
+max_failed_logins = 10
+lockout_minutes = 15
 
 [cors]
 allowed_origins = ["https://obsidian.1218217.xyz"]

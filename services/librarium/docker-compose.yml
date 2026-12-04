@@ -1,9 +1,9 @@
 # Librarium: a web UI for the family Obsidian vault that Syncthing keeps in
 # /mnt/data/users/andrew/sync/knowledge-base-family. The Markdown files stay
 # the source of truth; appdata holds only the SQLite index, search index and
-# logs. Librarium's own login is off (config.toml): Authelia is the only gate,
-# so there is no *.home.local route, which Authelia would bypass, and the
-# container sits on its own network that only Traefik joins.
+# logs. Two gates: Authelia, then Librarium's own login (config.toml). There is
+# no *.home.local route, which Authelia would bypass, and the container sits on
+# its own network that only Traefik joins.
 # ENVIRONMENT.md → «Librarium».
 services:
   librarium:
@@ -27,6 +27,8 @@ services:
     environment:
       - TZ=${TZ:-Europe/Bratislava}
       - RUST_LOG=info
+      # Signs Librarium sessions; must survive restarts.
+      - LIBRARIUM__AUTH__JWT_SECRET=${LIBRARIUM_JWT_SECRET:?set LIBRARIUM_JWT_SECRET in .env}
     volumes:
       - ./config.toml:/app/config.toml:ro
       - ${APPDATA_PATH:-/opt/homelab/appdata}/librarium:/data
@@ -45,7 +47,7 @@ services:
         limits:
           cpus: '1.00'
           memory: 1G
-    # Not on traefik-net: Librarium has no login, so only Traefik may reach it.
+    # Not on traefik-net: only Traefik, behind Authelia, may reach it.
     networks:
       - librarium
     labels:
