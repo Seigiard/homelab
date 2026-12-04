@@ -2,7 +2,8 @@
 # /mnt/data/users/andrew/sync/knowledge-base-family. The Markdown files stay
 # the source of truth; appdata holds only the SQLite index, search index and
 # logs. Librarium's own login is off (config.toml): Authelia is the only gate,
-# so there is no *.home.local route, which Authelia would bypass.
+# so there is no *.home.local route, which Authelia would bypass, and the
+# container sits on its own network that only Traefik joins.
 # ENVIRONMENT.md → «Librarium».
 services:
   librarium:
@@ -11,7 +12,18 @@ services:
     container_name: librarium
     restart: unless-stopped
     # Runs as root on purpose: Syncthing runs as root and creates synced notes
-    # as root:root, so a non-root Librarium could not edit them.
+    # as root:root, so a non-root Librarium could not edit them. Root keeps
+    # only the capabilities to write files owned by someone else.
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
       - TZ=${TZ:-Europe/Bratislava}
       - RUST_LOG=info
@@ -19,6 +31,9 @@ services:
       - ./config.toml:/app/config.toml:ro
       - ${APPDATA_PATH:-/opt/homelab/appdata}/librarium:/data
       - ${DATA_PATH:-/mnt/data}/users/andrew/sync/knowledge-base-family:/vaults/knowledge-base-family
+      # Read-only: a plugin written into .obsidian would sync to every device
+      # and run inside Obsidian there.
+      - ${DATA_PATH:-/mnt/data}/users/andrew/sync/knowledge-base-family/.obsidian:/vaults/knowledge-base-family/.obsidian:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
       interval: 30s
@@ -30,11 +45,12 @@ services:
         limits:
           cpus: '1.00'
           memory: 1G
+    # Not on traefik-net: Librarium has no login, so only Traefik may reach it.
     networks:
-      - traefik-net
+      - librarium
     labels:
       - traefik.enable=true
-      - traefik.docker.network=traefik-net
+      - traefik.docker.network=librarium-net
       - traefik.http.routers.librarium-secure.rule=Host(`obsidian.${EXTERNAL_DOMAIN:-1218217.xyz}`)
       - traefik.http.routers.librarium-secure.entrypoints=websecure
       - traefik.http.routers.librarium-secure.tls=true
@@ -48,5 +64,7 @@ services:
       - homepage.description=Family knowledge base (Librarium)
 
 networks:
-  traefik-net:
+  # Created by the traefik service; deploy traefik first.
+  librarium:
+    name: librarium-net
     external: true

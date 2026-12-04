@@ -16,7 +16,7 @@ index_exclusions = [".git", ".obsidian", ".trash", "node_modules", ".librarium",
 
 [auth]
 # Off on purpose: Authelia guards the only route, and both people share the
-# vault. Anything on traefik-net can reach the API without a login.
+# vault. Only Traefik shares a network with Librarium (librarium-net).
 enabled = false
 
 [cors]

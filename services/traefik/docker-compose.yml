@@ -29,6 +29,7 @@ services:
           memory: 256M
     networks:
       - traefik-net
+      - librarium
     labels:
       # Authelia forwardAuth middleware definition (used by all services)
       - "traefik.http.middlewares.authelia.forwardauth.address=http://authelia:9091/api/authz/forward-auth"
@@ -88,3 +89,9 @@ services:
 networks:
   traefik-net:
     external: true
+  # Only Traefik and Librarium join it: Librarium has no login of its own, so
+  # nothing but Authelia-guarded Traefik traffic may reach it. Internal: no
+  # route to the internet.
+  librarium:
+    name: librarium-net
+    internal: true
