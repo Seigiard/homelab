@@ -445,17 +445,21 @@ compose). Работает как gateway мессенджеров: бот са�
 - **Источник истины — Markdown-файлы** в
   `/mnt/data/users/andrew/sync/knowledge-base-family` (папка Syncthing
   `kbfam-6tevd`, тип Send & Receive). В контейнере это
-  `/vaults/knowledge-base-family`; vault зарегистрирован по этому пути. Новый
-  vault: смонтировать в compose под `/vaults/…` и добавить в интерфейсе или
-  `docker exec librarium curl -X POST localhost:8080/api/vaults -H
-  'Content-Type: application/json' -d '{"name":"…","path":"/vaults/…"}'`.
-  Правки из Librarium Syncthing разносит по устройствам.
-- **Свой вход Librarium выключен** (`auth.enabled = false` в
-  `services/librarium/config.toml`). Защита — Authelia, поэтому Librarium
-  живёт не в `traefik-net`, а в своей сети `librarium-net` (`internal`, без
-  выхода в интернет). Её создаёт compose Traefik, и кроме Traefik туда никого
-  не подключать: любой участник сети читает и правит заметки без входа. Новый
-  сервер — сначала `deploy.sh traefik`, потом `librarium`.
+  `/vaults/knowledge-base-family`. Vault принадлежит `andrew`, у `yuliia` роль
+  editor. Новый vault: смонтировать в compose под `/vaults/…` и добавить в
+  интерфейсе по этому пути. Правки из Librarium Syncthing разносит по
+  устройствам.
+- **Два входа: Authelia, затем свой логин Librarium.** Без своего логина
+  (`auth.enabled = false`) Librarium не работает: избранное, настройки и группы
+  отвечают 401, и интерфейс выкидывает на форму входа без аккаунтов. Аккаунты:
+  `andrew` (admin) и `yuliia`. Сессии подписывает `LIBRARIUM_JWT_SECRET` из
+  серверного `.env`. Забытый пароль: `docker exec -it librarium /app/librarium
+  --config /app/config.toml admin set-password <имя>` (нужен TTY, запускать в
+  серверной сессии).
+- **Только Traefik видит Librarium.** Он живёт не в `traefik-net`, а в своей
+  сети `librarium-net` (`internal`, без выхода в интернет). Её создаёт compose
+  Traefik; кроме Traefik туда никого не подключать. Новый сервер — сначала
+  `deploy.sh traefik`, потом `librarium`.
 - **`.obsidian` смонтирован только на чтение.** Плагин, записанный туда через
   API, Syncthing разнёс бы по устройствам, и Obsidian выполнил бы его код.
 - **Контейнер работает от root.** Syncthing тоже работает от root и создаёт
@@ -468,9 +472,9 @@ compose). Работает как gateway мессенджеров: бот са�
   `./scripts/local/hl './scripts/docker/rebuild.sh librarium'`.
 - **OIDC через Authelia не работает**: сервер его умеет, но в интерфейсе нет ни
   кнопки входа, ни страницы возврата (проверено на `f230bc1`).
-- **Данные:** `appdata/librarium` — `librarium.db` (SQLite: vault-ы, настройки),
-  поисковый индекс, `logs/`, `.plugins_config.json`. Всё, кроме регистрации
-  vault-а и настроек, пересобирается из файлов. Сами заметки лежат в
+- **Данные:** `appdata/librarium` — `librarium.db` (SQLite: аккаунты, vault-ы,
+  доступы, настройки), поисковый индекс, `logs/`, `.plugins_config.json`.
+  Индекс пересобирается из файлов, аккаунты и доступы — нет. Сами заметки лежат в
   `/mnt/data/users`, и в restic-планы не входят.
 
 ## Сеть
