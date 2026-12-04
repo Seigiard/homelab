@@ -13,6 +13,7 @@ services:
     environment:
       - TZ=${TZ:-Europe/Bratislava}
       - WEBUI_URL=https://chat.${EXTERNAL_DOMAIN:-1218217.xyz}
+      - CORS_ALLOW_ORIGIN=https://chat.${EXTERNAL_DOMAIN:-1218217.xyz}
       # Signs sessions; must survive container re-creation.
       - WEBUI_SECRET_KEY=${OPEN_WEBUI_SECRET_KEY:?set OPEN_WEBUI_SECRET_KEY in .env}
       # Authelia OIDC. Groups decide access: openwebui may sign in,
