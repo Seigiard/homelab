@@ -215,8 +215,8 @@ docker exec ttrpg-map-viewer bun -e 'fetch("http://127.0.0.1:3000/internal/statu
 | Dropbox     | `dropbox:backups`                                     | ~10 ГБ | daily 7 / weekly 4 / monthly 2 | раз в неделю |
 | StorageBox  | `ftp-backup:domains/949745329.xyz/public_ftp/backup/` | 1 ТБ   | daily 7 / weekly 4 / monthly 6 | раз в месяц  |
 
-Оба плана бэкапят только `/backup/appdata`. Снапшот после excludes — 323 МиБ
-(2026-12-04; в сентябре было 233 МБ, рост — `executor/data` ~99 МиБ).
+Оба плана бэкапят только `/backup/appdata`. Снапшот после excludes — 279 МиБ
+(2026-12-04; в сентябре было 233 МБ, рост — копии баз Executor ~50 МиБ).
 **`/mnt/data/users` не бэкапится ни одним планом** — маунт `/backup/users:ro` в
 контейнере есть, но в планах не используется.
 
