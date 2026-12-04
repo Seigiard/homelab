@@ -90,6 +90,7 @@ dotfiles/               # Симлинкуются в ~ при установк�
 - По умолчанию снаружи — `authelia@docker` (cookie-редирект SSO).
 - **Feed-клиенты** (подкасты, OPDS) редирект не проходят → общий middleware `basic-auth@docker` (определён на контейнере traefik). Используют `opds`, `opml`, `ytpod`. Подписка: `https://user:pass@host/...`.
 - **Jellyfin и Navidrome снаружи без middleware** — телевизоры и мобильные плееры не проходят редирект; защищает собственный логин сервиса.
+- **Вход приложения по заголовку `Remote-*` от Authelia не использовать**: любой контейнер в той же сети пришлёт заголовок сам. Нужен SSO внутри приложения — OIDC-клиент в Authelia, как у `open-webui` (`ENVIRONMENT.md` → «Open WebUI»).
 </important>
 
 <important if="you are working on Time Machine, the Samba shares, or Avahi service announcements">
@@ -118,6 +119,7 @@ NUT и Tailscale работают на хосте, вне Docker.
 
 - Команды `hermes` (setup, pairing, config) — через `docker exec -it hermes hermes …`: шим переключает на пользователя `hermes`; от root одобрение pairing молча игнорируется.
 - Живые `*.db` в бэкап не идут: Backrest берёт копии sidecar `hermes-db-dump` из `appdata/hermes/dump`. Новый крупный каталог в `appdata/hermes/data` → проверить, не нужен ли он в excludes.
+- Профиль на человека (`default`, `yuliia`); API `8642` только в сети `hermes-api` для Open WebUI. Hermes не подключать к `traefik-net`.
 - Подробности, граница изоляции, восстановление — `ENVIRONMENT.md` → «Hermes Agent».
 </important>
 

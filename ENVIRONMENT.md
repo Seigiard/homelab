@@ -221,7 +221,8 @@ docker exec ttrpg-map-viewer bun -e 'fetch("http://127.0.0.1:3000/internal/statu
 контейнере есть, но в планах не используется.
 
 Actual Budget (`appdata/actual-budget`: `server-files/account.sqlite` и
-`user-files/`) входит в оба плана без отдельных правил. Его SQLite копируется
+`user-files/`) и Open WebUI (`appdata/open-webui/webui.db`) входят в оба плана
+без отдельных правил. Его SQLite копируется
 вживую; в 03:00 синхронизаций нет, поэтому копия согласована. Восстановление —
 вернуть каталог целиком при остановленном контейнере.
 
@@ -336,7 +337,19 @@ Dozzle alerts не используются. Docker events могут сообщ
 
 Персональный агент Nous Research (`nousresearch/hermes-agent`, тег закреплён в
 compose). Работает как gateway мессенджеров: бот сам опрашивает Telegram, для
-ботов входящих портов нет. OpenAI-совместимый API (`8642`) выключен.
+ботов входящих портов нет.
+
+- **Профили.** `default` — Андрей (Telegram, dashboard), `yuliia` — Юлия (только
+  через Open WebUI). У профиля своя память, сессии, навыки и `SOUL.md`
+  (`data/profiles/yuliia/`); вход в Codex общий, лимит подписки тоже.
+  `gateway.multiplex_profiles: true`: один gateway обслуживает все профили.
+  Команда для профиля: `docker exec -it hermes hermes -p yuliia …`.
+- **API (`8642`)** включён в `data/.env` (`API_SERVER_*`, хост `0.0.0.0`) и
+  доступен только из сети `hermes-api`, общей с Open WebUI; на хост порт не
+  публикуется. Профиль `default` — `/v1`, `yuliia` — `/p/yuliia/v1`, у каждого
+  свой `API_SERVER_KEY` (у `yuliia` — в `data/profiles/yuliia/.env`). Те же ключи
+  лежат в серверном `.env` как `OPEN_WEBUI_HERMES_KEY_*`. Смена ключа: поменять
+  в обоих местах и в Open WebUI (Admin → Connections), `docker restart hermes`.
 
 - **Dashboard:** `https://hermes.1218217.xyz` (Authelia + пароль Hermes) и
   `http://hermes.home.local` (только пароль Hermes). Контейнер публикует `9119`
@@ -383,6 +396,32 @@ compose). Работает как gateway мессенджеров: бот са�
   Два gateway на одном каталоге данных запускать нельзя.
 - **Обновление:** сменить тег в compose → `./scripts/local/ship.sh hermes`.
   Пересборка sidecar — `rebuild.sh hermes` (перезапускает и сам Hermes).
+
+## Open WebUI
+
+Веб-чат для Hermes: `https://chat.1218217.xyz`, только через Authelia (роутера
+`*.home.local` нет). Образ закреплён в compose. Данные — `appdata/open-webui`
+(`webui.db`, загрузки, `vector_db`); `cache/` (~900 МБ моделей для поиска по
+документам, качаются при первом старте) исключён общим `iexcludes`.
+
+- **Вход — OIDC через Authelia**, без своих паролей (`ENABLE_LOGIN_FORM=false`).
+  Клиент `open-webui` описан в `services/authelia/config/configuration.yml`
+  (`identity_providers.oidc`; файл вне git), секрет клиента — в серверном `.env`
+  (`OPEN_WEBUI_OIDC_CLIENT_SECRET`), в Authelia — его pbkdf2-хэш. Доступ дают
+  группы Authelia: `openwebui` (Андрей, Юлия) и `openwebui-admin` (Андрей).
+  Группа `admins` здесь ни при чём: она открывает чужие файлы.
+- **Вход через заголовок (`WEBUI_AUTH_TRUSTED_*`) не включать.** Hermes — агент с
+  shell — в одной сети с Open WebUI и мог бы сам прислать `Remote-Email` и
+  войти кем угодно.
+- **Модели.** Подключения к Hermes (`hermes-andrew` → `/v1`, `yuliia` →
+  `/p/yuliia/v1`) заданы переменными, но Open WebUI читает их только при первом
+  запуске, дальше они в его базе. Обычный пользователь не видит модель, пока
+  админ не выдаст доступ: Admin → Settings → Models → модель → доступ
+  пользователю. Админ видит все модели.
+- **Генерация заголовков, тегов, подсказок выключена**: каждый такой запрос —
+  полный прогон агента с инструментами и лишняя сессия в Hermes.
+- **Бэкап:** `webui.db` (WAL) копируется вживую, как у Actual Budget: в 03:00
+  чатов нет. Восстановление — вернуть каталог при остановленном контейнере.
 
 ## Сеть
 

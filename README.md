@@ -96,6 +96,15 @@ hermes setup` (provider, model, Telegram bot token and allowed user IDs), then
 sidecar copies its SQLite databases to `appdata/hermes/dump` every night for
 Backrest. Details: `ENVIRONMENT.md` → "Hermes Agent".
 
+### Open WebUI
+
+A ChatGPT-style web chat for Hermes at `https://chat.1218217.xyz`. Sign-in is
+OpenID Connect against Authelia; the Authelia groups `openwebui` and
+`openwebui-admin` decide who may sign in and who is admin. Each person talks to
+their own Hermes profile. After the first sign-in, the admin grants each user
+their model in Admin → Settings → Models. Details: `ENVIRONMENT.md` →
+"Open WebUI".
+
 ### Executor (tailnet only)
 
 Executor is the self-hosted MCP credentials gateway. It is not connected to
