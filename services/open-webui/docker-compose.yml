@@ -53,6 +53,11 @@ services:
       - ENABLE_DIRECT_CONNECTIONS=false
     volumes:
       - ${APPDATA_PATH:-/opt/homelab/appdata}/open-webui:/app/backend/data
+      # Media Hermes generates, one read-only directory per profile, for the
+      # "Hermes media" filter (functions/hermes_media.py). Only these directories:
+      # the rest of Hermes's data holds its keys. A new profile needs a line here.
+      - ${APPDATA_PATH:-/opt/homelab/appdata}/hermes/data/cache/generated:/hermes-media/default:ro
+      - ${APPDATA_PATH:-/opt/homelab/appdata}/hermes/data/profiles/yuliia/cache/generated:/hermes-media/yuliia:ro
     deploy:
       resources:
         limits:
