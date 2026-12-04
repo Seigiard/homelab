@@ -27,7 +27,10 @@ services:
       - traefik.http.routers.actual-budget-secure.entrypoints=websecure
       - traefik.http.routers.actual-budget-secure.tls=true
       - traefik.http.routers.actual-budget-secure.tls.certresolver=cloudflare
-      - traefik.http.routers.actual-budget-secure.middlewares=authelia@docker
+      # Actual отдаёт ~7 МБ JS без сжатия; без compress всё это идёт через
+      # Cloudflare Tunnel целиком, и первая загрузка заметно медленнее.
+      - traefik.http.middlewares.actual-budget-compress.compress=true
+      - traefik.http.routers.actual-budget-secure.middlewares=authelia@docker,actual-budget-compress
       - traefik.http.services.actual-budget.loadbalancer.server.port=5006
       # Homepage
       - homepage.group=Files
