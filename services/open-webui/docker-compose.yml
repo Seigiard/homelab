@@ -26,6 +26,8 @@ services:
       - OAUTH_CLIENT_ID=open-webui
       - OAUTH_CLIENT_SECRET=${OPEN_WEBUI_OIDC_CLIENT_SECRET:?set OPEN_WEBUI_OIDC_CLIENT_SECRET in .env}
       - OPENID_PROVIDER_URL=https://auth.${EXTERNAL_DOMAIN:-1218217.xyz}/.well-known/openid-configuration
+      # Must equal the redirect_uris entry of the Authelia client.
+      - OPENID_REDIRECT_URI=https://chat.${EXTERNAL_DOMAIN:-1218217.xyz}/oauth/oidc/callback
       - OAUTH_PROVIDER_NAME=Authelia
       - OAUTH_SCOPES=openid email profile groups
       - OAUTH_CODE_CHALLENGE_METHOD=S256
