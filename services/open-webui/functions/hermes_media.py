@@ -2,7 +2,7 @@
 title: Hermes media
 author: homelab
 description: Shows images and files that Hermes Agent generates (MEDIA:/opt/data/... paths) in Open WebUI chats. Each file is stored in Open WebUI for the person chatting and the path becomes an inline image or a download link.
-version: 1.0.0
+version: 1.1.0
 license: MIT
 requirements:
 """
@@ -21,7 +21,9 @@ requirements:
 #
 # A chat may only use the media of its own Hermes profile: the profile comes from the
 # connection URL of the model (/v1 -> default, /p/<name>/v1 -> <name>), never from the path
-# the agent wrote.
+# the agent wrote. The outlet body comes from the browser, so the filter also checks that
+# Open WebUI's own access control lets this user use the model; otherwise a person could
+# name another person's model and file path and receive that file.
 #
 # Install: Admin Panel -> Functions -> + (New Function), paste this file, Save, switch it on
 # and make it Global.
@@ -85,6 +87,21 @@ class Filter:
             return "default"
         m = re.fullmatch(r"/p/([a-z0-9][a-z0-9_-]*)/v1", path)
         return m.group(1) if m else None
+
+    @staticmethod
+    async def _allowed(model: Optional[dict], user_id: str) -> bool:
+        """True when Open WebUI's model access control lets this user use the model."""
+        if not model:
+            return False
+        try:
+            from open_webui.models.users import Users
+            from open_webui.utils.models import get_filtered_models
+
+            user = await Users.get_user_by_id(user_id)
+            return bool(user) and bool(await get_filtered_models([model], user))
+        except Exception:
+            log.warning("hermes media: access check failed", exc_info=True)
+            return False
 
     @staticmethod
     def _prefix(profile: str) -> str:
@@ -197,6 +214,9 @@ class Filter:
 
         profile = await self._profile(__model__, __request__)
         if not profile:
+            return body
+        if not await self._allowed(__model__, __user__["id"]):
+            log.warning("hermes media: user %s may not use model %s", __user__.get("id"), (__model__ or {}).get("id"))
             return body
 
         done: dict[str, tuple[str, bool]] = {}
