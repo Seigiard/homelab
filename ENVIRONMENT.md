@@ -4,7 +4,7 @@
 
 ## Железо
 
-**AOOSTAR WTR Pro** — 4-bay NAS-платформа. Миграция с HP ProDesk 600 G3 методом lift-and-shift (системный NVMe переставлен физически, 2026-06).
+**AOOSTAR WTR Pro** — 4-bay NAS-платформа. Система перенесена с HP ProDesk 600 G3 вместе с NVMe (2026-06), поэтому в ней встречаются остатки Intel-платформы.
 
 | Компонент | Характеристики                                              |
 | --------- | ----------------------------------------------------------- |
@@ -54,12 +54,12 @@ Update Error: Not updatable as UEFI ESP partition not detected
 
 **Прочее из вывода fwupd:** `OEMCOMPUTER PK` / `OEMCOMPUTER KEK CA` / `OWN CA` — Secure Boot ключи, прошитые производителем AOOSTAR вместо стандартных Microsoft. Нормально для этой платы, на выключенном Secure Boot роли не играет.
 
-### Платформа AMD (после миграции)
+### Платформа AMD
 
-- **`amdgpu` из коробки** на ядре Ubuntu 24.04 (6.8) — переход Intel→AMD прозрачен, проприетарных драйверов не нужно. `i915` (Intel GPU) просто не подгружается.
-- **CPU-микрокод:** `amd64-microcode` установлен. `intel-microcode`, если остался от прошлого железа, на AMD не используется (можно `apt purge`).
+- **GPU:** `amdgpu` из ядра Ubuntu 24.04 (6.8), проприетарные драйверы не нужны.
+- **CPU-микрокод:** `amd64-microcode`. Пакет `intel-microcode` остался от HP и не используется: `sudo apt purge intel-microcode`.
 - **VAAPI-транскодинг** (Jellyfin, stash, в перспективе Immich): на AMD — `mesa-va-drivers` (radeonsi), **не** Intel `intel-media-va-driver`. Образ `jellyfin/jellyfin` несёт свои драйверы внутри, на хосте пакет нужен только для диагностики через `vainfo`. Контейнеру пробрасывается весь `/dev/dri` (нумерация `cardN` на amdgpu плавает между загрузками), а доступ к нему даёт `group_add` с GID группы `render` — он в `.env` как `RENDER_GROUP_ID`. Не совпал GID — сервис молча уходит в софтверный транскодинг. Драйвер для stash ставит его собственный образ — см. «stash: VAAPI и поток по умолчанию».
-- **Сенсоры:** температуры читаются через `k10temp` (AMD), не `coretemp`; при необходимости `sudo sensors-detect`.
+- **Сенсоры:** температуры CPU читает `k10temp`.
 
 ### stash: VAAPI и поток по умолчанию
 
@@ -74,24 +74,11 @@ Update Error: Not updatable as UEFI ESP partition not detected
 
 Платой управляет Super-I/O чип **ITE IT8613E** (`sensors-detect` находит его на `0xa30`). **Штатное ядро Ubuntu 24.04 (6.8) его не поддерживает** — chip ID `0x8613` нет в in-kernel `it87`, поэтому по умолчанию `/sys/class/hwmon` показывает только `nvme`/`k10temp`/`amdgpu`, обороты/PWM не видны.
 
-**Вентилятором рулит EC/BIOS** (автоматическая кривая по температуре) — и делает это хорошо: при остывании наблюдалось `fan2` 1412 → 1008 RPM. Управление **оставлено за EC**, своя кривая не настраивается (manual mode рискует «застывшими оборотами», если управляющий процесс упадёт).
+**Вентилятором рулит EC/BIOS** (автоматическая кривая по температуре). Управление **оставлено за EC**, своя кривая не настраивается (manual mode рискует «застывшими оборотами», если управляющий процесс упадёт).
 
-**Чтение оборотов под Linux** — через out-of-tree DKMS-драйвер [`frankcrawford/it87`](https://github.com/frankcrawford/it87):
+**Чтение оборотов под Linux** — через out-of-tree DKMS-драйвер [`frankcrawford/it87`](https://github.com/frankcrawford/it87). Драйвер, параметры модуля и автозагрузку ставит шаг `11-setup-fan-sensors.sh`. Под новое ядро модуль пересобирает DKMS; проверка — `dkms status`.
 
-```bash
-sudo apt install dkms build-essential git linux-headers-$(uname -r)
-git clone https://github.com/frankcrawford/it87.git && cd it87 && sudo ./dkms-install.sh
-sudo modprobe it87 force_id=0x8613 ignore_resource_conflict=1
-```
-
-Persistent (видимость после ребута, без вмешательства в управление):
-
-```bash
-echo "options it87 force_id=0x8613 ignore_resource_conflict=1" | sudo tee /etc/modprobe.d/it87.conf
-echo "it87" | sudo tee /etc/modules-load.d/it87.conf
-```
-
-- `force_id=0x8613` обязателен (автодетект не срабатывает); `ignore_resource_conflict=1` — вместо системного `acpi_enforce_resources=lax` (тот ломает загрузку).
+- **Параметры модуля** (`/etc/modprobe.d/it87.conf`): `force_id=0x8613` обязателен (автодетект не срабатывает); `ignore_resource_conflict=1` — вместо системного `acpi_enforce_resources=lax` (тот ломает загрузку).
 - **Маппинг:** `fan2`/`pwm2` (≈CPU, низкий duty ~16%) и `fan3`/`pwm3` (≈HDD-корзина, ~51%); `fan4` не подключён. Оба `pwmX_enable = 2` (авто).
 - **Шум в `sensors` — игнорировать:** вольтажные `ALARM` (`in0`, `3VSB`…) и абсурдные пороги температур — мусорные дефолты generic-драйвера, не настоящие тревоги. Реальные данные — только `fanX` (RPM) и `temp2`/`temp3`. Прячется через `/etc/sensors.d/aoostar-it8613.conf` (`ignore` напряжений / `fan1,4,5` / `temp1` / `intrusion0`). После фильтра вывод `it8613` полностью чистый: `fan2`/`fan3` + `temp2`/`temp3`. Конфиг пишет шаг `11-setup-fan-sensors.sh`. _Две строки `temp3_min/max I/O error` в общем выводе `sensors` относятся к **NVMe Kingston** (фейковый Sensor 2), а не к it8613 — см. «Известные проблемы железа»._
 - **Мониторинг в Home Assistant:** температуры (CPU/NVMe/GPU) и обороты `it8613 0/1` выведены в HA через интеграцию Glances — графики + алерты (перегрев, отказ вентилятора). Подробности: `services/homeassistant/README.md` → «Server hardware monitoring». Board-температуры it8613 в HA недоступны (коллизия лейблов Glances).
@@ -178,9 +165,9 @@ sudo mdadm --detail /dev/md0
 В fstab у массива стоит `nofail`, чтобы мёртвый массив не ронял загрузку headless-сервера. Обратная сторона: если массив не соберётся, `/mnt/data` окажется пустым каталогом на корневой ФС, Docker создаст там точки монтирования и сервисы будут работать на пустышке, наливая данные на системный диск. Закрыто двумя способами:
 
 - **Каталог под точкой монтирования сделан неизменяемым** (`chattr +i /mnt/data`, выставлено на пустом каталоге при отмонтированном массиве). Docker при незамонтированном массиве падает громко. Снять при необходимости: `sudo umount /mnt/data && sudo chattr -i /mnt/data`.
-- **`do_deploy`/`do_rebuild` в `scripts/docker/_lib.sh` проверяют монтирование** (`check_data_mount`) перед подъёмом сервиса, чей compose ссылается на `DATA_PATH`, если этот путь описан в `/etc/fstab`. Проверка стоит именно в `do_deploy`, а не внутри `ensure_service_dirs` — так она срабатывает раньше любого создания каталогов и не зависит от того, разобрала ли та строку тома.
+- **`do_deploy`/`do_rebuild` в `scripts/docker/_lib.sh` проверяют монтирование** (`check_data_mount`) перед подъёмом сервиса, чей compose ссылается на `DATA_PATH`, если этот путь описан в `/etc/fstab`.
 
-**Создание каталогов под тома** (`ensure_service_dirs`, там же) раскрывает переменные **до** разделения строки тома на хостовой и контейнерный путь: двоеточие есть уже внутри `${DATA_PATH:-/mnt/data}`. Раскрытие — `expand_compose_vars`, чистый bash: `envsubst` не понимает форму `${VAR:-default}`. До 2026-08-19 этого не было, и каталоги под `DATA_PATH` заводил dockerd с владельцем `root:root` — у старых каталогов такой владелец может остаться. Системные пути (`/`, `/etc`, `/run`, `/var/run`, `/proc`, `/sys`, `/dev`) в белый список не входят — их сервисы монтируют только на чтение, и подсунуть контейнеру пустой каталог вместо отсутствующего файла хуже, чем упасть.
+**Каталоги под тома** создаёт `ensure_service_dirs` (там же). Каталоги под `DATA_PATH`, появившиеся до 2026-08-19, заводил dockerd — у них может остаться владелец `root:root`. Системные пути (`/`, `/etc`, `/run`, `/var/run`, `/proc`, `/sys`, `/dev`) в белый список не входят — их сервисы монтируют только на чтение, и подсунуть контейнеру пустой каталог вместо отсутствующего файла хуже, чем упасть.
 
 **Не «чинить» права запуском `scripts/bootstrap.sh` на заполненном дереве.** Его `set_permissions` делает рекурсивные `chown -R 1000:1000` и `chmod -R 775/750` — chmod без режима `X` навесит бит исполнения на каждый файл, а chown затрёт `root:root`, который Syncthing проставляет осознанно (см. раздел Syncthing).
 
@@ -242,16 +229,14 @@ Actual Budget (`appdata/actual-budget`: `server-files/account.sqlite` и
 снаружи: `docker stop backrest` → `docker cp` → `docker start`; backrest сам
 складывает прошлые версии в `config.json.bak.*`).
 
-**Дропбоксовые 10 ГБ — узкое место.** 2026-09-23 квота кончилась: снапшот 31.08
-затянул `appdata/ai-gateway/ollama` (3.1 ГБ весов моделей, сервис давно удалён) и
-залип в monthly-бакете на полгода, плюс `home-assistant_v2.db` (326 МБ) целиком
-переписывается каждый день и каждый дневной снапшот приносил сотни новых мегабайт.
-Полный репозиторий не в состоянии почистить себя сам: restic не может записать даже
-lock-файл, всё падает с `path/insufficient_space`, а значит prune не проходит —
-дедлок. Вылечено пересозданием репо (`rclone purge dropbox:backups` + `restic init`,
-история осталась на StorageBox), GUID нового репо прописан в конфиг, monthly
-срезано до 2, prune переведён на недельный. Итог: снапшот 823 → 233 МБ,
-репозиторий 7.16 ГБ → 108 МБ, на Dropbox свободно 7.05 из 9.88 ГБ.
+**Дропбоксовые 10 ГБ — узкое место.** Полный репозиторий сам себя не чистит:
+restic не может записать даже lock-файл, всё падает с `path/insufficient_space`,
+и prune не проходит. Лечение — пересоздать репо: `rclone purge dropbox:backups` +
+`restic init`, затем прописать GUID нового репо в конфиг; история остаётся на
+StorageBox. Так квота кончилась 2026-09-23. Её съели два источника: веса моделей
+Ollama (3.1 ГБ, залипли в monthly-снапшоте) и `home-assistant_v2.db` (326 МБ,
+целиком переписывается каждый день). Отсюда excludes ниже, monthly 2 и
+еженедельный prune.
 
 Что в excludes и почему: `stash/config/generated` + `blobs` (превью и спрайты,
 3.4 ГБ), `stash/config/{ffmpeg,ffprobe,*.zip}` (206 МБ — stash качает их сам при
@@ -274,8 +259,8 @@ docker exec -e RESTIC_PASSWORD=<пароль> -e RESTIC_REPOSITORY=rclone:dropbo
   backrest restic snapshots --no-lock --compact   # колонка размеров ровная?
 ```
 
-Выброс в колонке размеров = что-то крупное проскочило мимо excludes; именно так и
-нашёлся снапшот с моделями Ollama. Разложить толстый снапшот по каталогам:
+Выброс в колонке размеров = что-то крупное проскочило мимо excludes. Разложить
+толстый снапшот по каталогам:
 `restic ls -l --no-lock <id>` и просуммировать размеры по второму уровню пути.
 
 `--no-lock` обязателен, если репо уже полон: иначе restic упрётся в запись
@@ -334,12 +319,11 @@ lock-файла и не выполнит даже чтение. Операции
 `./scripts/docker/status.sh` — там есть `STATE`, `RestartCount`, последний exit code,
 короткий image ID и время создания image.
 
-Для активации на уже работающем сервере выполните
-`./scripts/setup/13-setup-container-drift-watch.sh`, затем выкатите и перезапустите
-`homeassistant` или перезагрузите automations. После этого один раз проверьте push
-вручную: `curl -X POST -H 'Content-Type: application/json' -d '{"container":"manual-test","event":"image","message":"Container drift test"}' http://127.0.0.1:8123/api/webhook/homelab-container-drift`.
-Home Assistant отвечает `200` даже для незарегистрированного webhook, поэтому этот
-шаг подтверждается уведомлением на телефоне. Чтобы начать тихую базу заново,
+Timer ставит шаг `./scripts/setup/13-setup-container-drift-watch.sh`; автоматизация
+приходит с деплоем `homeassistant`. Проверка push вручную:
+`curl -X POST -H 'Content-Type: application/json' -d '{"container":"manual-test","event":"image","message":"Container drift test"}' http://127.0.0.1:8123/api/webhook/homelab-container-drift`.
+Home Assistant отвечает `200` даже для незарегистрированного webhook, поэтому
+подтверждение — уведомление на телефоне. Чтобы начать тихую базу заново,
 выполните `sudo rm /var/lib/container-drift-watch/state.json`; следующий tick не
 посылает уведомления.
 
@@ -419,7 +403,7 @@ FallbackDNS=1.1.1.1 1.0.0.1
 ### AdGuard Home: клиенты и списки фильтров
 
 - **Клиент — только сам сервер.** Роутер не раздаёт `192.168.1.41`: с ним не работают приложения Kaufland и Tesco, а второй DNS роутер задать не позволяет. Поэтому остальные домашние устройства ходят на `*.1218217.xyz` через Cloudflare — см. «Домашний доступ к `*.1218217.xyz`».
-- **OOM при обновлении фильтров.** Во время ежесуточного обновления старый и новый наборы правил лежат в памяти одновременно. При лимите 512M контейнер убивался (exit 137, 10.2026). Проверка: `journalctl -k | grep -i "Killed process.*AdGuardHome"`.
+- **OOM при обновлении фильтров.** Во время ежесуточного обновления старый и новый наборы правил лежат в памяти одновременно. Лимит памяти контейнера — 1G (`services/adguard/docker-compose.yml`); при 512M контейнер убивался (exit 137, 10.2026). Проверка: `journalctl -k | grep -i "Killed process.*AdGuardHome"`.
 - **Выбор списков (10.2026):** OISD Big почти целиком покрыт HaGeZi Pro + TIF. Steven Black и PhishTank/OpenPhish дают мало уникальных доменов. Полный HaGeZi TIF (~2,2 млн правил, 75% всех) заменён на TIF Medium ради памяти. Текущий набор: `docker exec adguard sed -n "/^filters:/,/^whitelist_filters:/p" /opt/adguardhome/conf/AdGuardHome.yaml` или веб-интерфейс.
 - **Регион SK/CZ:** DNS-списка нет. Встроенную рекламу на сайтах убирает только uBlock Origin + «EasyList Czech and Slovak».
 - **Правка конфига без sudo:** `AdGuardHome.yaml` принадлежит root, и AdGuard перезаписывает его при остановке. Порядок: остановить контейнер, править через временный контейнер с томом `appdata/adguard` (`docker run --rm --entrypoint sh -v /opt/homelab/appdata/adguard:/a adguard/adguardhome:latest ...`), сразу запустить `deploy.sh adguard`.
@@ -443,11 +427,27 @@ FallbackDNS=1.1.1.1 1.0.0.1
 
 **Граница доверия.** tailnet — single-user (только свои устройства, без shared nodes), это **доверенная зона**. Поэтому: SSH к `home` гарантируется членством в tailnet (не зависит от UFW `:22` key-auth); прямой доступ к Traefik по tailnet-IP `100.78.130.93` (включая `:80` без Authelia) приемлем как diagnostic/admin путь. Executor доступен только из tailnet: контейнер слушает на loopback `127.0.0.1:4400`, без Traefik и Cloudflare; Tailscale Serve принимает tailnet HTTPS на `:4443`. Основной удалённый доступ к остальным сервисам — через Cloudflare (`*.1218217.xyz`).
 
-**Executor.** Первый запуск с ноутбука, строго по порядку: `./scripts/local/ship.sh executor` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` (настраивает Serve, спрашивает пароль sudo; `ship.sh` этого не делает, без шага URL не отвечает) → сразу открой `https://home.tailc9825c.ts.net:4443` и заверши настройку: первый пользователь, завершивший setup, становится owner. Весь `/app/data` хранится в `appdata/executor/data` и бэкапится Backrest вместе со сгенерированным `encryption.key`; потеря ключа делает сохранённые credentials нечитаемыми. **Базы — копиями, не живыми файлами:** sidecar `executor-db-dump` (образ собирается из `services/executor/db-dump/`) при старте и каждый день в 02:45 копирует все `*.sqlite` из `data/product` и `data/workerd` через SQLite backup API с `integrity_check` в `appdata/executor/dump/` с теми же относительными путями; живые `data/**/*.sqlite*` исключены из обоих планов Backrest. Основная база — Postgres Executor, хранимый блоками внутри SQLite (`executor_pg_files`, `executor_pg_blocks`): копия согласована как снимок диска, Postgres поднимается с неё через обычное восстановление после сбоя. `unhealthy` — последняя полная копия старше 25 ч (`docker logs executor-db-dump`). Восстановление: `./scripts/docker/stop.sh executor`, скопировать файлы из `dump/` на их места в `data/`, удалить рядом с ними `*.sqlite-wal` и `*.sqlite-shm`, `./scripts/docker/deploy.sh executor`. Проверено 2026-12-04: 14 баз, у основной число строк во всех таблицах совпало с живой; запуск Executor на копии не проверялся — второй экземпляр выполнил бы фоновые задачи приложений. Обновление beta-образа: `./scripts/docker/stop.sh executor` → скопируй `appdata/executor/data` при остановленном контейнере (копия работающей базы может быть несогласованной) → смени pinned tag → `./scripts/docker/deploy.sh executor`.
+#### Executor
 
-**Infisical.** Свой сервер секретов для dev-контейнеров, опубликован так же, как Executor: контейнер слушает `127.0.0.1:4410`, Tailscale Serve принимает tailnet HTTPS на `:4444` (`https://home.tailc9825c.ts.net:4444`), без Traefik и Cloudflare. Перед первым запуском добавить в серверный `.env` три значения: `INFISICAL_ENCRYPTION_KEY` и `INFISICAL_AUTH_SECRET` (`openssl rand -base64 32`), `INFISICAL_DB_PASSWORD` (`openssl rand -hex 24`: пароль попадает в URI базы). Без них compose останавливается с именем недостающей переменной. Дальше порядок тот же: `./scripts/local/ship.sh infisical` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` → открыть URL и сразу создать администратора. **`INFISICAL_ENCRYPTION_KEY` хранить ещё и вне сервера:** без него база не расшифровывается, а смена ключа останавливает контейнер на старте. Данные — `appdata/infisical/postgres` и `appdata/infisical/redis`. **Бэкап базы — дамп, не файлы:** sidecar `infisical-db-dump` каждый день в 02:45 (и при старте) пишет `pg_dump` в `appdata/infisical/dump/infisical.sql`, Backrest в 03:00 забирает его, а `infisical/postgres` исключён из обоих планов: копия файлов работающего Postgres может не восстановиться. Неудачный дамп оставляет прошлый файл и повторяется каждую минуту; контейнер становится `unhealthy`, если дамп старше 25 ч (`docker logs infisical-db-dump`). Восстановление: остановить `infisical`, поднять `infisical-db` на пустом каталоге `postgres` (образ создаст пустую базу), затем `docker exec -i infisical-db psql -v ON_ERROR_STOP=1 -U infisical -d infisical < appdata/infisical/dump/infisical.sql` и запустить `infisical` с тем же `INFISICAL_ENCRYPTION_KEY`. Проверено 2026-12-04 на чистом Postgres: 795 таблиц, число пользователей, проектов и секретов совпало. VM `agents` до Infisical пока не достаёт: tailnet для неё закрыт (см. «Agent VM (Incus)»).
+- **Данные:** весь `/app/data` хранится в `appdata/executor/data` и бэкапится Backrest вместе со сгенерированным `encryption.key`. Потеря ключа делает сохранённые credentials нечитаемыми.
+- **Базы в бэкапе — копии, не живые файлы.** Sidecar `executor-db-dump` (образ собирается из `services/executor/db-dump/`) при старте и каждый день в 02:45 копирует все `*.sqlite` из `data/product` и `data/workerd` в `appdata/executor/dump/` с теми же относительными путями: через SQLite backup API, с `integrity_check`. Живые `data/**/*.sqlite*` исключены из обоих планов Backrest. Основная база — Postgres Executor, хранимый блоками внутри SQLite (`executor_pg_files`, `executor_pg_blocks`): копия согласована как снимок диска, Postgres поднимается с неё через обычное восстановление после сбоя.
+- **`executor-db-dump` в состоянии `unhealthy`** — последняя полная копия старше 25 ч. Причина — в `docker logs executor-db-dump`.
+- **Восстановление:** `./scripts/docker/stop.sh executor` → скопировать файлы из `dump/` на их места в `data/` → удалить рядом с ними `*.sqlite-wal` и `*.sqlite-shm` → `./scripts/docker/deploy.sh executor`. Проверено 2026-12-04: 14 баз, у основной число строк во всех таблицах совпало с живой. Запуск Executor на копии не проверялся: второй экземпляр выполнил бы фоновые задачи приложений.
+- **Обновление beta-образа:** `./scripts/docker/stop.sh executor` → скопировать `appdata/executor/data` при остановленном контейнере (копия работающей базы может быть несогласованной) → сменить pinned tag → `./scripts/docker/deploy.sh executor`.
+- **Установка с нуля**, с ноутбука, строго по порядку: `./scripts/local/ship.sh executor` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` (настраивает Serve, спрашивает пароль sudo; `ship.sh` этого не делает, без шага URL не отвечает) → сразу открыть `https://home.tailc9825c.ts.net:4443` и завершить настройку: первый пользователь, завершивший setup, становится owner.
 
-**Грабли:**
+#### Infisical
+
+Сервер секретов для dev-контейнеров, опубликован так же, как Executor: контейнер слушает `127.0.0.1:4410`, Tailscale Serve принимает tailnet HTTPS на `:4444` (`https://home.tailc9825c.ts.net:4444`), без Traefik и Cloudflare. VM `agents` ходит к нему как узел `tag:agents` — см. «Agent VM (Incus)».
+
+- **`INFISICAL_ENCRYPTION_KEY` хранить ещё и вне сервера:** без него база не расшифровывается, а смена ключа останавливает контейнер на старте.
+- **Данные:** `appdata/infisical/postgres` и `appdata/infisical/redis`.
+- **База в бэкапе — дамп, не файлы.** Sidecar `infisical-db-dump` при старте и каждый день в 02:45 пишет `pg_dump` в `appdata/infisical/dump/infisical.sql`, Backrest в 03:00 забирает его. `infisical/postgres` исключён из обоих планов: копия файлов работающего Postgres может не восстановиться.
+- **`infisical-db-dump` в состоянии `unhealthy`** — дамп старше 25 ч. Неудачный дамп оставляет прошлый файл и повторяется каждую минуту; причина — в `docker logs infisical-db-dump`.
+- **Восстановление:** остановить `infisical` → поднять `infisical-db` на пустом каталоге `postgres` (образ создаст пустую базу) → `docker exec -i infisical-db psql -v ON_ERROR_STOP=1 -U infisical -d infisical < appdata/infisical/dump/infisical.sql` → запустить `infisical` с тем же `INFISICAL_ENCRYPTION_KEY`. Проверено 2026-12-04 на чистом Postgres: 795 таблиц, число пользователей, проектов и секретов совпало.
+- **Установка с нуля.** Добавить в серверный `.env` три значения: `INFISICAL_ENCRYPTION_KEY` и `INFISICAL_AUTH_SECRET` (`openssl rand -base64 32`), `INFISICAL_DB_PASSWORD` (`openssl rand -hex 24`: пароль попадает в URI базы). Без них compose останавливается с именем недостающей переменной. Затем `./scripts/local/ship.sh infisical` → `./scripts/local/hl './scripts/setup/10-setup-tailscale.sh'` → открыть URL и сразу создать администратора.
+
+#### Грабли Tailscale
 
 - **НЕ анонсировать маршрут, содержащий собственный IP сервера** (`--advertise-routes=192.168.1.41/32` и т.п.). Самореферентный subnet-route: Tailscale на хосте перехватывает трафик к этому IP и **ломает локальный доступ LAN-клиентов** (TCP-коннект есть, ответы сервера не доходят — `:443` виснет на ServerHello). Доступ к серверу по tailnet берётся через его tailnet-IP напрямую — subnet-router для этого не нужен. Если когда-нибудь понадобится доступ к **другим** LAN-устройствам — анонсировать `192.168.1.0/24` (НЕ свой IP) и не принимать маршрут на домашних устройствах.
 - **macOS: `tailscale down` не выгружает сетевое расширение.** Остаточный extension может глотать входящий TLS к LAN-серверу (симптом: `:443` к `192.168.1.41` виснет на ServerHello, при этом `:80` и `ping` работают). Полный сброс — Quit приложения Tailscale + перезагрузка мака.
