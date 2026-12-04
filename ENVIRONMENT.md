@@ -57,7 +57,7 @@ Update Error: Not updatable as UEFI ESP partition not detected
 ### Платформа AMD
 
 - **GPU:** `amdgpu` из ядра Ubuntu 24.04 (6.8), проприетарные драйверы не нужны.
-- **CPU-микрокод:** `amd64-microcode`. Пакет `intel-microcode` остался от HP и не используется: `sudo apt purge intel-microcode`.
+- **CPU-микрокод:** `amd64-microcode`. Пакет `intel-microcode` тоже установлен и на AMD не загружается. Оставить: от него зависит `linux-image-generic`, и `apt purge` снимет вместе с ним метапакеты ядра — обновления ядра перестанут приходить.
 - **VAAPI-транскодинг** (Jellyfin, stash, в перспективе Immich): на AMD — `mesa-va-drivers` (radeonsi), **не** Intel `intel-media-va-driver`. Образ `jellyfin/jellyfin` несёт свои драйверы внутри, на хосте пакет нужен только для диагностики через `vainfo`. Контейнеру пробрасывается весь `/dev/dri` (нумерация `cardN` на amdgpu плавает между загрузками), а доступ к нему даёт `group_add` с GID группы `render` — он в `.env` как `RENDER_GROUP_ID`. Не совпал GID — сервис молча уходит в софтверный транскодинг. Драйвер для stash ставит его собственный образ — см. «stash: VAAPI и поток по умолчанию».
 - **Сенсоры:** температуры CPU читает `k10temp`.
 
