@@ -20,7 +20,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY --from=source /src/frontend/ ./
 RUN npm run build
 
-FROM rust:1.90-slim-bookworm AS backend
+# Upstream pins 1.90, but its Typst dependencies need 1.92+.
+FROM rust:1.95-slim-bookworm AS backend
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config libssl-dev gcc clang mold \
