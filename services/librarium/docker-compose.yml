@@ -1,0 +1,52 @@
+# Librarium: a web UI for the family Obsidian vault that Syncthing keeps in
+# /mnt/data/users/andrew/sync/knowledge-base-family. The Markdown files stay
+# the source of truth; appdata holds only the SQLite index, search index and
+# logs. Librarium's own login is off (config.toml): Authelia is the only gate,
+# so there is no *.home.local route, which Authelia would bypass.
+# ENVIRONMENT.md → «Librarium».
+services:
+  librarium:
+    build: .
+    image: homelab/librarium:local
+    container_name: librarium
+    restart: unless-stopped
+    # Owner of the Syncthing folder: notes written here stay editable by Syncthing.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      - TZ=${TZ:-Europe/Bratislava}
+      - RUST_LOG=info
+    volumes:
+      - ./config.toml:/app/config.toml:ro
+      - ${APPDATA_PATH:-/opt/homelab/appdata}/librarium:/data
+      - ${DATA_PATH:-/mnt/data}/users/andrew/sync/knowledge-base-family:/vaults/knowledge-base-family
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 1G
+    networks:
+      - traefik-net
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-net
+      - traefik.http.routers.librarium-secure.rule=Host(`obsidian.${EXTERNAL_DOMAIN:-1218217.xyz}`)
+      - traefik.http.routers.librarium-secure.entrypoints=websecure
+      - traefik.http.routers.librarium-secure.tls=true
+      - traefik.http.routers.librarium-secure.tls.certresolver=cloudflare
+      - traefik.http.routers.librarium-secure.middlewares=authelia@docker
+      - traefik.http.services.librarium.loadbalancer.server.port=8080
+      - homepage.group=Files
+      - homepage.name=Obsidian
+      - homepage.icon=obsidian
+      - homepage.href=https://obsidian.${EXTERNAL_DOMAIN:-1218217.xyz}
+      - homepage.description=Family knowledge base (Librarium)
+
+networks:
+  traefik-net:
+    external: true

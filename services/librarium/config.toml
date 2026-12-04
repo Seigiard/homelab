@@ -1,0 +1,28 @@
+# Librarium server config. LIBRARIUM__<SECTION>__<KEY> env vars override it;
+# lists such as allowed_origins can only be set here.
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[database]
+# Logs go to /data/logs, next to the database.
+path = "/data/librarium.db"
+
+[vault]
+# Vaults are mounted under /vaults; register them in the UI by that path.
+base_dir = "/vaults"
+index_exclusions = [".git", ".obsidian", ".trash", "node_modules", ".librarium", ".stfolder", ".stversions"]
+
+[auth]
+# Off on purpose: Authelia guards the only route, and both people share the
+# vault. Anything on traefik-net can reach the API without a login.
+enabled = false
+
+[cors]
+allowed_origins = ["https://obsidian.1218217.xyz"]
+
+[ml]
+enabled = true
+tier = "classical"
+allow_model_download = false
