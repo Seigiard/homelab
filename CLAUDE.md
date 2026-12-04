@@ -63,6 +63,8 @@ dotfiles/               # Симлинкуются в ~ при установк�
 ./scripts/docker/status.sh              # статус всех
 ./scripts/setup/07-setup-ssh-key.sh     # любой шаг установки запускается отдельно
 ```
+
+**Образ с `build:` в compose (stash, sidecar `executor-db-dump`) `ship.sh` и `deploy.sh` не пересобирают**, если он уже есть на сервере. После правки его `Dockerfile` или скрипта: `./scripts/local/ship.sh svc`, затем `./scripts/local/hl './scripts/docker/rebuild.sh svc'`. `rebuild.sh` собирает с `--pull` (свежий базовый образ) и перезапускает все контейнеры сервиса: у `executor` — и сам Executor.
 </important>
 
 <important if="you are working with disk space, journald, or Home Assistant hardware alerts">
@@ -167,7 +169,7 @@ Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
 - **Источник истины — живой appdata** на SSD. При его потере — снапшот restic: `ENVIRONMENT.md` → «Бэкапы (Backrest/restic)».
 - Медиафайлы после переезда на зеркало не вернулись: stash показывает каталог как missing, transmission-omg качает раздачи заново.
 - **VAAPI на AMD Vega 8:** пробрасывается весь `/dev/dri`, доступ даёт `group_add` с GID группы `render` из `.env` → `RENDER_GROUP_ID` (`getent group render`). Неверный GID = молчаливый софтверный транскодинг без ошибок в логах.
-- **stash собирается локально** (`services/stash/Dockerfile`): `deploy.sh` и `ship.sh` не пересобирают уже существующий образ. После правки `Dockerfile`: `./scripts/local/ship.sh stash`, затем `./scripts/local/hl './scripts/docker/rebuild.sh stash'`. Обновление stash — только вторая команда.
+- **stash собирается локально** (`services/stash/Dockerfile`), пересборка — как у любого образа с `build:` (блок про деплой). Обновление stash — `./scripts/local/hl './scripts/docker/rebuild.sh stash'`.
 - Транскодинг stash идёт на CPU или плеер стартует не с HLS 720p → `ENVIRONMENT.md` → «stash: VAAPI и поток по умолчанию». Видео подвисает или `stash.1218217.xyz` уводит на `stash.home.local` → `ENVIRONMENT.md` → «Домашний доступ к `*.1218217.xyz`».
 </important>
 
