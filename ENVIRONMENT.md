@@ -436,6 +436,43 @@ compose). Работает как gateway мессенджеров: бот са�
 - **Бэкап:** `webui.db` (WAL) копируется вживую, как у Actual Budget: в 03:00
   чатов нет. Восстановление — вернуть каталог при остановленном контейнере.
 
+## Librarium (семейная база Obsidian)
+
+Веб-интерфейс к общей базе Obsidian Андрея и Юлии:
+`https://obsidian.1218217.xyz`, только через Authelia (роутера `*.home.local`
+нет: Authelia пропускает локальную сеть без входа).
+
+- **Источник истины — Markdown-файлы** в
+  `/mnt/data/users/andrew/sync/knowledge-base-family` (папка Syncthing
+  `kbfam-6tevd`, тип Send & Receive). В контейнере это
+  `/vaults/knowledge-base-family`; vault зарегистрирован по этому пути. Новый
+  vault: смонтировать в compose под `/vaults/…` и добавить в интерфейсе или
+  `docker exec librarium curl -X POST localhost:8080/api/vaults -H
+  'Content-Type: application/json' -d '{"name":"…","path":"/vaults/…"}'`.
+  Правки из Librarium Syncthing разносит по устройствам.
+- **Свой вход Librarium выключен** (`auth.enabled = false` в
+  `services/librarium/config.toml`). Защита — Authelia, поэтому Librarium
+  живёт не в `traefik-net`, а в своей сети `librarium-net` (`internal`, без
+  выхода в интернет). Её создаёт compose Traefik, и кроме Traefik туда никого
+  не подключать: любой участник сети читает и правит заметки без входа. Новый
+  сервер — сначала `deploy.sh traefik`, потом `librarium`.
+- **`.obsidian` смонтирован только на чтение.** Плагин, записанный туда через
+  API, Syncthing разнёс бы по устройствам, и Obsidian выполнил бы его код.
+- **Контейнер работает от root.** Syncthing тоже работает от root и создаёт
+  файлы как `root:root`; от пользователя 1000 Librarium не сможет их править.
+  Root урезан: из capabilities только `DAC_OVERRIDE` и `FOWNER`,
+  `no-new-privileges`, корневая ФС только на чтение.
+- **Образа у автора нет** — собирается из закреплённого коммита
+  (`LIBRARIUM_REF` в `services/librarium/Dockerfile`), сборка Rust ~10–20 мин.
+  Обновление: сменить `LIBRARIUM_REF` → `./scripts/local/ship.sh librarium` →
+  `./scripts/local/hl './scripts/docker/rebuild.sh librarium'`.
+- **OIDC через Authelia не работает**: сервер его умеет, но в интерфейсе нет ни
+  кнопки входа, ни страницы возврата (проверено на `f230bc1`).
+- **Данные:** `appdata/librarium` — `librarium.db` (SQLite: vault-ы, настройки),
+  поисковый индекс, `logs/`, `.plugins_config.json`. Всё, кроме регистрации
+  vault-а и настроек, пересобирается из файлов. Сами заметки лежат в
+  `/mnt/data/users`, и в restic-планы не входят.
+
 ## Сеть
 
 ### Доменная модель

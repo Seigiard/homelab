@@ -105,6 +105,15 @@ their own Hermes profile. After the first sign-in, the admin grants each user
 their model in Admin → Settings → Models. Details: `ENVIRONMENT.md` →
 "Open WebUI".
 
+### Librarium
+
+A web UI for the family Obsidian vault at `https://obsidian.1218217.xyz`,
+behind Authelia only (Librarium's own login is off). The vault is the Syncthing
+folder `users/andrew/sync/knowledge-base-family`, mounted at
+`/vaults/knowledge-base-family`; register it in the UI by that path. The image
+is built from a pinned upstream commit, so the first deploy takes 10–20 minutes.
+Details: `ENVIRONMENT.md` → "Librarium".
+
 ### Executor (tailnet only)
 
 Executor is the self-hosted MCP credentials gateway. It is not connected to

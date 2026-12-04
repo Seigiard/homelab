@@ -64,7 +64,7 @@ dotfiles/               # Симлинкуются в ~ при установк�
 ./scripts/setup/07-setup-ssh-key.sh     # любой шаг установки запускается отдельно
 ```
 
-**Образ с `build:` в compose (stash, sidecars `executor-db-dump` и `hermes-db-dump`) `ship.sh` и `deploy.sh` не пересобирают**, если он уже есть на сервере. После правки его `Dockerfile` или скрипта: `./scripts/local/ship.sh svc`, затем `./scripts/local/hl './scripts/docker/rebuild.sh svc'`. `rebuild.sh` собирает с `--pull` (свежий базовый образ) и перезапускает все контейнеры сервиса: у `executor` — и сам Executor.
+**Образ с `build:` в compose (stash, librarium, sidecars `executor-db-dump` и `hermes-db-dump`) `ship.sh` и `deploy.sh` не пересобирают**, если он уже есть на сервере. После правки его `Dockerfile` или скрипта: `./scripts/local/ship.sh svc`, затем `./scripts/local/hl './scripts/docker/rebuild.sh svc'`. `rebuild.sh` собирает с `--pull` (свежий базовый образ) и перезапускает все контейнеры сервиса: у `executor` — и сам Executor.
 </important>
 
 <important if="you are working with disk space, journald, or Home Assistant hardware alerts">
