@@ -1,7 +1,8 @@
 services:
   # Hermes Agent (Nous Research): a personal agent behind a messaging gateway
   # (Telegram and others). Bots use long polling: no inbound port for them.
-  # The OpenAI-compatible API (8642) stays off. Tool commands run inside this
+  # The OpenAI-compatible API (8642, enabled in data/.env) is reachable only on
+  # the hermes-api network, which Open WebUI joins. Tool commands run inside this
   # container (terminal.backend: local); the Docker socket is deliberately not
   # mounted. First run: ENVIRONMENT.md → «Hermes Agent».
   hermes:
@@ -24,6 +25,9 @@ services:
       # a shell, so it stays off traefik-net, where authelia-redis holds SSO
       # sessions and ytpod-redis has no password.
       - "172.17.0.1:9119:9119"
+    networks:
+      - default
+      - hermes-api
     volumes:
       # The image declares VOLUME /opt/data: bind its root.
       - ${APPDATA_PATH:-/opt/homelab/appdata}/hermes/data:/opt/data
@@ -66,3 +70,9 @@ services:
         limits:
           cpus: '0.25'
           memory: 128M
+
+networks:
+  # Shared only by Hermes and Open WebUI (services/open-webui). Deploy hermes
+  # first: it creates the network.
+  hermes-api:
+    name: hermes-api

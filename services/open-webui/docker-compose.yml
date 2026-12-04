@@ -1,0 +1,68 @@
+# Open WebUI: a ChatGPT-style web chat in front of Hermes Agent's API server.
+# Each person talks to their own Hermes profile (own memory and sessions):
+# Andrew -> default profile, Yuliia -> profile "yuliia" (/p/yuliia/v1).
+# Sign-in comes from Authelia: the Remote-Email header creates and signs in the
+# user, so there is no second password. For that reason it has no
+# *.home.local router: Authelia bypasses those hosts and a client could send
+# the header itself. ENVIRONMENT.md → «Open WebUI».
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.13.5
+    container_name: open-webui
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Europe/Bratislava}
+      - WEBUI_URL=https://chat.${EXTERNAL_DOMAIN:-1218217.xyz}
+      # Signs sessions; must survive container re-creation.
+      - WEBUI_SECRET_KEY=${OPEN_WEBUI_SECRET_KEY:?set OPEN_WEBUI_SECRET_KEY in .env}
+      - WEBUI_AUTH_TRUSTED_EMAIL_HEADER=Remote-Email
+      - WEBUI_AUTH_TRUSTED_NAME_HEADER=Remote-Name
+      # The first user to sign in becomes admin; later ones get "user".
+      - DEFAULT_USER_ROLE=user
+      # One connection per Hermes profile. Open WebUI reads these on first
+      # launch only; afterwards they live in its database (Admin → Connections).
+      - ENABLE_OLLAMA_API=false
+      - OPENAI_API_BASE_URLS=http://hermes:8642/v1;http://hermes:8642/p/yuliia/v1
+      - OPENAI_API_KEYS=${OPEN_WEBUI_HERMES_KEY_ANDREW:?};${OPEN_WEBUI_HERMES_KEY_YULIIA:?}
+      # Every helper call below would start a full Hermes agent run with tools
+      # and land in the person's Hermes sessions, so they stay off.
+      - ENABLE_TITLE_GENERATION=false
+      - ENABLE_TAGS_GENERATION=false
+      - ENABLE_FOLLOW_UP_GENERATION=false
+      - ENABLE_AUTOCOMPLETE_GENERATION=false
+      - ENABLE_RETRIEVAL_QUERY_GENERATION=false
+      - ENABLE_SEARCH_QUERY_GENERATION=false
+      - ENABLE_EVALUATION_ARENA_MODELS=false
+      - ENABLE_COMMUNITY_SHARING=false
+      - ENABLE_DIRECT_CONNECTIONS=false
+    volumes:
+      - ${APPDATA_PATH:-/opt/homelab/appdata}/open-webui:/app/backend/data
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          # Loads a local embedding model for document uploads.
+          memory: 2G
+    networks:
+      - traefik-net
+      - hermes-api
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-net
+      - traefik.http.routers.open-webui-secure.rule=Host(`chat.${EXTERNAL_DOMAIN:-1218217.xyz}`)
+      - traefik.http.routers.open-webui-secure.entrypoints=websecure
+      - traefik.http.routers.open-webui-secure.tls=true
+      - traefik.http.routers.open-webui-secure.tls.certresolver=cloudflare
+      - traefik.http.routers.open-webui-secure.middlewares=authelia@docker
+      - traefik.http.services.open-webui.loadbalancer.server.port=8080
+      - homepage.group=Infrastructure
+      - homepage.name=Chat
+      - homepage.icon=open-webui
+      - homepage.href=https://chat.${EXTERNAL_DOMAIN:-1218217.xyz}
+      - homepage.description=Hermes Agent web chat
+
+networks:
+  traefik-net:
+    external: true
+  hermes-api:
+    external: true
