@@ -2,7 +2,7 @@
 title: Hermes media
 author: homelab
 description: Shows images and files that Hermes Agent generates (MEDIA:/opt/data/... paths) in Open WebUI chats. Each file is stored in Open WebUI for the person chatting and the path becomes an inline image or a download link.
-version: 1.1.0
+version: 1.2.0
 license: MIT
 requirements:
 """
@@ -61,32 +61,35 @@ class Filter:
 
     # -- helpers ---------------------------------------------------------------------
 
-    async def _profile(self, model: Optional[dict], request) -> Optional[str]:
-        """Hermes profile behind this model, from its connection URL, or None."""
+    async def _profile(self, model: Optional[dict], request) -> tuple[Optional[str], Optional[dict]]:
+        """(Hermes profile, the model whose connection decided it), or (None, None).
+
+        For a workspace model built on a Hermes model, the second item is the base model;
+        the caller checks access to both."""
         if not model:
-            return None
+            return None, None
         if "urlIdx" not in model:
             # A workspace model built on top of a Hermes model.
             base_id = ((model.get("info") or {}).get("base_model_id")) or ""
             models = getattr(request.app.state, "MODELS", {}) if request else {}
             model = models.get(base_id) if base_id else None
             if not model or "urlIdx" not in model:
-                return None
+                return None, None
         try:
             from open_webui.routers.openai import get_openai_connection
 
             url, _, _ = await get_openai_connection(model["urlIdx"])
         except Exception:
             log.debug("hermes media: no OpenAI connection for model", exc_info=True)
-            return None
+            return None, None
         parts = urllib.parse.urlsplit(url)
         if parts.hostname != self.valves.hermes_host:
-            return None
+            return None, None
         path = parts.path.rstrip("/")
         if path == "/v1":
-            return "default"
+            return "default", model
         m = re.fullmatch(r"/p/([a-z0-9][a-z0-9_-]*)/v1", path)
-        return m.group(1) if m else None
+        return (m.group(1), model) if m else (None, None)
 
     @staticmethod
     async def _allowed(model: Optional[dict], user_id: str) -> bool:
@@ -212,10 +215,11 @@ class Filter:
         if not found:
             return body
 
-        profile = await self._profile(__model__, __request__)
+        profile, source = await self._profile(__model__, __request__)
         if not profile:
             return body
-        if not await self._allowed(__model__, __user__["id"]):
+        # Both the model in the chat and, for a workspace model, the Hermes model under it.
+        if not (await self._allowed(__model__, __user__["id"]) and await self._allowed(source, __user__["id"])):
             log.warning("hermes media: user %s may not use model %s", __user__.get("id"), (__model__ or {}).get("id"))
             return body
 
