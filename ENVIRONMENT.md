@@ -233,6 +233,11 @@ excludes, 108 МБ на удалённом хранилище (restic жмёт 2
 **`/mnt/data/users` не бэкапится ни одним планом** — маунт `/backup/users:ro` в
 контейнере есть, но в планах не используется.
 
+Actual Budget (`appdata/actual-budget`: `server-files/account.sqlite` и
+`user-files/`) входит в оба плана без отдельных правил. Его SQLite копируется
+вживую; в 03:00 синхронизаций нет, поэтому копия согласована. Восстановление —
+вернуть каталог целиком при остановленном контейнере.
+
 Конфиг планов — `appdata/backrest/config/config.json` (в git не лежит, при правке
 снаружи: `docker stop backrest` → `docker cp` → `docker start`; backrest сам
 складывает прошлые версии в `config.json.bak.*`).

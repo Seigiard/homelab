@@ -1,0 +1,41 @@
+# Actual Budget — личные финансы. Данные (account.sqlite + файлы бюджетов)
+# лежат в appdata/actual-budget и попадают в оба плана Backrest вместе со всем
+# /backup/appdata.
+# Только HTTPS: клиенту Actual нужен secure context (SharedArrayBuffer),
+# по http://*.home.local он не стартует, поэтому локального роутера нет.
+services:
+  actual-budget:
+    image: actualbudget/actual-server:latest
+    container_name: actual-budget
+    restart: unless-stopped
+    user: ${PUID:-1000}:${PGID:-1000}
+    environment:
+      - TZ=${TZ:-Europe/Bratislava}
+    volumes:
+      - ${APPDATA_PATH:-/opt/homelab/appdata}/actual-budget:/data
+    networks:
+      - traefik-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-net
+      - traefik.http.routers.actual-budget-secure.rule=Host(`budget.${EXTERNAL_DOMAIN:-1218217.xyz}`)
+      - traefik.http.routers.actual-budget-secure.entrypoints=websecure
+      - traefik.http.routers.actual-budget-secure.tls=true
+      - traefik.http.routers.actual-budget-secure.tls.certresolver=cloudflare
+      - traefik.http.routers.actual-budget-secure.middlewares=authelia@docker
+      - traefik.http.services.actual-budget.loadbalancer.server.port=5006
+      # Homepage
+      - homepage.group=Files
+      - homepage.name=Actual Budget
+      - homepage.icon=actual-budget
+      - homepage.href=https://budget.${EXTERNAL_DOMAIN:-1218217.xyz}
+      - homepage.description=Personal finance
+
+networks:
+  traefik-net:
+    external: true
