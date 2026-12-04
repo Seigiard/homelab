@@ -89,9 +89,10 @@ Services are accessed via two domain patterns:
 ### Hermes Agent
 
 Hermes Agent (Nous Research) runs as a messaging gateway: the bot polls
-Telegram, so there is no inbound port and no web route. First run, in a server
-session: `docker exec -it hermes hermes setup` (provider, model, Telegram bot
-token and allowed user IDs), then `docker restart hermes`. The `hermes-db-dump`
+Telegram. Its dashboard is at `https://hermes.1218217.xyz` (Authelia plus the
+Hermes password). First run, in a server session: `docker exec -it hermes
+hermes setup` (provider, model, Telegram bot token and allowed user IDs), then
+`docker exec -it hermes hermes dashboard password`, then `docker restart hermes`. The `hermes-db-dump`
 sidecar copies its SQLite databases to `appdata/hermes/dump` every night for
 Backrest. Details: `ENVIRONMENT.md` → "Hermes Agent".
 

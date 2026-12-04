@@ -335,9 +335,20 @@ Dozzle alerts не используются. Docker events могут сообщ
 ## Hermes Agent
 
 Персональный агент Nous Research (`nousresearch/hermes-agent`, тег закреплён в
-compose). Работает как gateway мессенджеров: бот сам опрашивает Telegram, входящих
-портов нет, Traefik и Cloudflare не участвуют. Dashboard (`9119`) и
-OpenAI-совместимый API (`8642`) выключены.
+compose). Работает как gateway мессенджеров: бот сам опрашивает Telegram, для
+ботов входящих портов нет. OpenAI-совместимый API (`8642`) выключен.
+
+- **Dashboard:** `https://hermes.1218217.xyz` (Authelia + пароль Hermes) и
+  `http://hermes.home.local` (только пароль Hermes). Контейнер публикует `9119`
+  только на мосту Docker `172.17.0.1`, Traefik ходит к нему через
+  `host.docker.internal` — маршрут в `services/traefik/config/dynamic/hermes.yml`,
+  как у Home Assistant. В `traefik-net` Hermes не подключать: у агента есть shell,
+  а там лежат `authelia-redis` (SSO-сессии) и `ytpod-redis` без пароля.
+- **Пароль dashboard** хранится scrypt-хэшем в `config.yaml`
+  (`dashboard.basic_auth`). Без него dashboard отказывается стартовать (в
+  `docker logs hermes`: `Refusing to bind dashboard to 0.0.0.0`) и не
+  перезапускается сам. Задать или сменить: `docker exec -it hermes hermes
+  dashboard password`, затем `docker restart hermes`.
 
 - **Данные:** `appdata/hermes/data` → `/opt/data`. Там `.env` (ключи провайдеров и
   токен бота открытым текстом, `600`), `config.yaml`, `SOUL.md`, `memories/`,
@@ -352,7 +363,7 @@ OpenAI-совместимый API (`8642`) выключены.
   DM-pairing; `GATEWAY_ALLOW_ALL_USERS` не включать.
 - **Первая настройка** (интерактивно, запускает пользователь в серверной сессии):
   `docker exec -it hermes hermes setup` — провайдер, модель, Telegram; затем
-  `docker restart hermes`. `docker exec` сам переключается на пользователя
+  `docker exec -it hermes hermes dashboard password` и `docker restart hermes`. `docker exec` сам переключается на пользователя
   `hermes`. Pairing тоже через `docker exec`: от root одобрение молча
   игнорируется.
 - **Бэкап.** Базы в режиме WAL, поэтому в бэкап идут копии. Sidecar
