@@ -164,7 +164,7 @@ Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
 
 <important if="you are restoring appdata, or working on stash, transmission, transmission-omg, jellyfin, or navidrome">
 
-- **Источник истины — живой appdata**: он пережил смерть диска и свежее архивов в `backups/`. Архивы оставить нераспакованными.
+- **Источник истины — живой appdata** на SSD. При его потере — снапшот restic: `ENVIRONMENT.md` → «Бэкапы (Backrest/restic)».
 - Медиафайлы после переезда на зеркало не вернулись: stash показывает каталог как missing, transmission-omg качает раздачи заново.
 - **VAAPI на AMD Vega 8:** пробрасывается весь `/dev/dri`, доступ даёт `group_add` с GID группы `render` из `.env` → `RENDER_GROUP_ID` (`getent group render`). Неверный GID = молчаливый софтверный транскодинг без ошибок в логах.
 - **stash собирается локально** (`services/stash/Dockerfile`): `deploy.sh` и `ship.sh` не пересобирают уже существующий образ. После правки `Dockerfile`: `./scripts/local/ship.sh stash`, затем `./scripts/local/hl './scripts/docker/rebuild.sh stash'`. Обновление stash — только вторая команда.
