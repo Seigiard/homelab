@@ -1,10 +1,10 @@
 # Open WebUI: a ChatGPT-style web chat in front of Hermes Agent's API server.
 # Each person talks to their own Hermes profile (own memory and sessions):
 # Andrew -> default profile, Yuliia -> profile "yuliia" (/p/yuliia/v1).
-# Sign-in comes from Authelia: the Remote-Email header creates and signs in the
-# user, so there is no second password. For that reason it has no
-# *.home.local router: Authelia bypasses those hosts and a client could send
-# the header itself. ENVIRONMENT.md → «Open WebUI».
+# Sign-in is OpenID Connect against Authelia (client "open-webui" in the
+# Authelia config). Trusted-header sign-in is deliberately not used: Hermes, an
+# agent with a shell, shares a network with this container and could send any
+# header straight to it. ENVIRONMENT.md → «Open WebUI».
 services:
   open-webui:
     image: ghcr.io/open-webui/open-webui:v0.13.5
@@ -15,10 +15,23 @@ services:
       - WEBUI_URL=https://chat.${EXTERNAL_DOMAIN:-1218217.xyz}
       # Signs sessions; must survive container re-creation.
       - WEBUI_SECRET_KEY=${OPEN_WEBUI_SECRET_KEY:?set OPEN_WEBUI_SECRET_KEY in .env}
-      - WEBUI_AUTH_TRUSTED_EMAIL_HEADER=Remote-Email
-      - WEBUI_AUTH_TRUSTED_NAME_HEADER=Remote-Name
-      # The first user to sign in becomes admin; later ones get "user".
-      - DEFAULT_USER_ROLE=user
+      # Authelia OIDC. Groups decide access: openwebui may sign in,
+      # openwebui-admin is admin. The password form is off, so every account
+      # comes through Authelia.
+      - ENABLE_LOGIN_FORM=false
+      - ENABLE_PASSWORD_AUTH=false
+      - ENABLE_OAUTH_SIGNUP=true
+      - OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true
+      - OAUTH_CLIENT_ID=open-webui
+      - OAUTH_CLIENT_SECRET=${OPEN_WEBUI_OIDC_CLIENT_SECRET:?set OPEN_WEBUI_OIDC_CLIENT_SECRET in .env}
+      - OPENID_PROVIDER_URL=https://auth.${EXTERNAL_DOMAIN:-1218217.xyz}/.well-known/openid-configuration
+      - OAUTH_PROVIDER_NAME=Authelia
+      - OAUTH_SCOPES=openid email profile groups
+      - OAUTH_CODE_CHALLENGE_METHOD=S256
+      - ENABLE_OAUTH_ROLE_MANAGEMENT=true
+      - OAUTH_ROLES_CLAIM=groups
+      - OAUTH_ALLOWED_ROLES=openwebui,openwebui-admin
+      - OAUTH_ADMIN_ROLES=openwebui-admin
       # One connection per Hermes profile. Open WebUI reads these on first
       # launch only; afterwards they live in its database (Admin → Connections).
       - ENABLE_OLLAMA_API=false
