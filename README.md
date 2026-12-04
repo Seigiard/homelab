@@ -34,8 +34,7 @@ homelab/
 │   ├── setup/                # Modular install steps, NN-*.sh
 │   └── docker/               # Service management (deploy/stop/rebuild/remove/status)
 ├── dotfiles/                  # Symlinked to ~
-├── services/                  # Docker services (one dir per service)
-└── docs/plans/                # Implementation decision records
+└── services/                  # Docker services (one dir per service)
 ```
 
 ## Running Services
