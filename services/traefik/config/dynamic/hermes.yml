@@ -1,0 +1,31 @@
+# Hermes Agent's dashboard. The agent runs shell commands, so its container is
+# kept off traefik-net and publishes 9119 on the Docker bridge gateway only
+# (services/hermes/docker-compose.yml). Traefik reaches it through the host
+# gateway, as with Home Assistant.
+#
+# The dashboard has its own password (`hermes dashboard password`); the external
+# router adds Authelia on top, the local one relies on that password alone.
+http:
+  routers:
+    hermes:
+      rule: "Host(`hermes.home.local`)"
+      entryPoints:
+        - web
+      service: hermes
+
+    hermes-secure:
+      rule: "Host(`hermes.1218217.xyz`)"
+      entryPoints:
+        - websecure
+      service: hermes
+      middlewares:
+        - authelia@docker
+      tls:
+        certResolver: cloudflare
+
+  services:
+    hermes:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:9119"
+        passHostHeader: true

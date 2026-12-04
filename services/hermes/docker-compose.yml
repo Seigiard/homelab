@@ -1,10 +1,9 @@
 services:
   # Hermes Agent (Nous Research): a personal agent behind a messaging gateway
-  # (Telegram and others). Long polling only: no inbound port, no Traefik.
-  # The dashboard (9119) and the OpenAI-compatible API (8642) stay off.
-  # Tool commands run inside this container (terminal.backend: local); the
-  # Docker socket is deliberately not mounted. First run: ENVIRONMENT.md →
-  # «Hermes Agent».
+  # (Telegram and others). Bots use long polling: no inbound port for them.
+  # The OpenAI-compatible API (8642) stays off. Tool commands run inside this
+  # container (terminal.backend: local); the Docker socket is deliberately not
+  # mounted. First run: ENVIRONMENT.md → «Hermes Agent».
   hermes:
     image: nousresearch/hermes-agent:v0.23.6
     container_name: hermes
@@ -16,6 +15,15 @@ services:
       # chowns /opt/data, then drops privileges.
       - HERMES_UID=${PUID:-1000}
       - HERMES_GID=${PGID:-1000}
+      # Web dashboard on 9119. A non-loopback bind refuses to start until a
+      # sign-in exists: `docker exec -it hermes hermes dashboard password`.
+      - HERMES_DASHBOARD=1
+    ports:
+      # Docker bridge gateway only, not LAN: Traefik reaches it through
+      # host.docker.internal (traefik/config/dynamic/hermes.yml). The agent has
+      # a shell, so it stays off traefik-net, where authelia-redis holds SSO
+      # sessions and ytpod-redis has no password.
+      - "172.17.0.1:9119:9119"
     volumes:
       # The image declares VOLUME /opt/data: bind its root.
       - ${APPDATA_PATH:-/opt/homelab/appdata}/hermes/data:/opt/data
@@ -29,6 +37,7 @@ services:
       - homepage.group=Infrastructure
       - homepage.name=Hermes Agent
       - homepage.icon=mdi-robot-outline
+      - homepage.href=https://hermes.${EXTERNAL_DOMAIN:-1218217.xyz}
       - homepage.description=Personal AI agent (Telegram gateway)
 
   # Daily consistent copies of Hermes's SQLite databases at 02:45, before the
