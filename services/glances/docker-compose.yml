@@ -1,6 +1,7 @@
 services:
   glances:
-    image: nicolargo/glances:latest-full
+    # Home Assistant 2026.12.2 tries API 4 and 3. Glances 5 serves only API 5.
+    image: nicolargo/glances:4.5.10-full
     container_name: glances
     restart: unless-stopped
     pid: host
