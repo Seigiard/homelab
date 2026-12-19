@@ -1,7 +1,6 @@
 services:
   adguard:
-    # Pinned below v1.0: it migrates the config to schema 35, which 0.107 refuses to read, and 1.0.0 has open UI regressions (#8752, #8791).
-    image: adguard/adguardhome:v0.107.80
+    image: adguard/adguardhome:v1.0.2
     container_name: adguard
     restart: unless-stopped
     environment:
