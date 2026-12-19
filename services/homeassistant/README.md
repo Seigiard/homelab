@@ -109,7 +109,6 @@ then restart HA:
 
 ```yaml
 lovelace:
-  mode: storage          # default dashboard stays UI-editable
   dashboards:
     home-yaml:
       mode: yaml

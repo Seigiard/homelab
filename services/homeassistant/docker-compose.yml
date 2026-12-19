@@ -1,7 +1,6 @@
 services:
   homeassistant:
-    # Pinned until 2026.11.4: 2026.11.3 can leave HACS custom integrations "Not loaded" after the Marketplace migration (core#190450, #194302).
-    image: ghcr.io/home-assistant/home-assistant:2026.9.4
+    image: ghcr.io/home-assistant/home-assistant:2026.12.2
     container_name: homeassistant
     restart: unless-stopped
     # host networking is REQUIRED for LAN device discovery (mDNS/SSDP broadcast):
