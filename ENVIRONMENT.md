@@ -64,6 +64,7 @@ Update Error: Not updatable as UEFI ESP partition not detected
 ### stash: VAAPI и поток по умолчанию
 
 - **Драйвер:** образ `stashapp/stash` не несёт драйвер AMD, `services/stash/Dockerfile` ставит `mesa-va-gallium`.
+- **Обновление Stash.** Меняй тег стадии `upstream` в `services/stash/Dockerfile`. Финальная стадия берёт среду Alpine 3.23 из `v0.31.1` и обновляет пакеты. В Alpine 3.25 драйвер Mesa 26.3 требует DRM 3.59, а ядро хоста 6.8 даёт 3.57. До смены ядра оставь финальную стадию на Alpine 3.23.
 - **ffmpeg:** в `config.yml` заданы `ffmpeg_path: /usr/bin/ffmpeg` и `ffprobe_path: /usr/bin/ffprobe` — ffmpeg из образа. При пустых значениях stash берёт статический `appdata/stash/config/ffmpeg` (6.1), собранный без VAAPI.
 - **Проверка:** `docker logs stash 2>&1 | grep -A1 InitHWSupport` показывает `H264 VAAPI - h264_vaapi`. HEVC в этом списке нет, хотя GPU его кодирует.
 - **Какой поток идёт через GPU:** `stream.m3u8` (HLS, `h264_vaapi`). `stream.mp4` кодируется на CPU (`libx264`) — это норма.
