@@ -1,6 +1,6 @@
 services:
   infisical:
-    image: infisical/infisical:v0.167.20
+    image: infisical/infisical:v0.167.29
     container_name: infisical
     restart: unless-stopped
     depends_on:
