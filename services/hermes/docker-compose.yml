@@ -6,7 +6,7 @@ services:
   # container (terminal.backend: local); the Docker socket is deliberately not
   # mounted. First run: ENVIRONMENT.md → «Hermes Agent».
   hermes:
-    image: nousresearch/hermes-agent:v0.23.6
+    image: nousresearch/hermes-agent:v1.0.7
     container_name: hermes
     restart: unless-stopped
     command: ["gateway", "run"]
