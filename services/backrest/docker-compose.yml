@@ -1,8 +1,8 @@
 # Restic repos живут на удалённых хранилищах (через rclone, см. volume ниже):
 #   - FTP StorageBox 949745329.xyz (HostBrr, 1 ТБ) — долгая история, monthly 6
 #   - Dropbox (~10 ГБ квоты!) — monthly 2, prune раз в неделю
-# ВНИМАНИЕ: планы бэкапят ТОЛЬКО /backup/appdata. Маунт /backup/users:ro
-# смонтирован, но ни в одном плане не используется → /mnt/data/users НЕ бэкапится.
+# В 03:00 копируем appdata, в 03:20 — три базы Obsidian из /backup/users.
+# Остальные каталоги пользователей в планы не входят.
 # Конфиг планов (excludes, retention) — в appdata/backrest/config/config.json,
 # в git его нет. Из-за 10 ГБ на Dropbox всё крупное и перекачиваемое обязано
 # быть в excludes: stash/config/{generated,blobs,ffmpeg,ffprobe,*.zip},
@@ -27,9 +27,13 @@ services:
       - ${APPDATA_PATH:-/opt/homelab/appdata}/backrest/config:/config
       - ${APPDATA_PATH:-/opt/homelab/appdata}/backrest/cache:/cache
       - ${APPDATA_PATH:-/opt/homelab/appdata}/backrest/tmp:/tmp
-      # Rclone config from host — НЕ бэкапится backrest'ом (лежит вне appdata/users).
-      # Копия в 1Password: "RClone conf". Нужен для доступа к удалённым restic-репо.
-      - ${HOME}/.config/rclone:/root/.config/rclone:ro
+      # При обновлении OAuth rclone создаёт временный файл рядом с rclone.conf.
+      # Отдельный каталог содержит только dropbox и ftp-backup (README → Backup Setup).
+      - type: bind
+        source: ${HOME}/.config/backrest-rclone
+        target: /root/.config/rclone
+        bind:
+          create_host_path: false
       # Directories to backup (read-only)
       - ${APPDATA_PATH:-/opt/homelab/appdata}:/backup/appdata:ro
       - ${DATA_PATH:-/mnt/data}/users:/backup/users:ro
