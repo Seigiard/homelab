@@ -154,7 +154,7 @@ Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
 
 - **Dropbox-репо ~10 ГБ, держать запас.** Всё крупное и восстановимое — в excludes (веса моделей, `home-assistant_v2.db*`, бинарники). Полный репо не лечится prune: restic не пишет даже lock (`path/insufficient_space`) → только `rclone purge dropbox:backups` + `restic init` и новый GUID в конфиге.
 - Конфиг планов — `appdata/backrest/config/config.json`, в git не лежит. Правка: `docker cp` + рестарт, старый сохранить как `config.json.bak.*`.
-- Проверка: `rclone about dropbox:` и `restic snapshots --no-lock --compact` — колонка размеров ровная, выброс = что-то крупное проскочило мимо excludes.
+- Проверяй квоту через `docker exec backrest rclone about dropbox:`. У контейнера свой конфиг rclone. В `restic snapshots --no-lock --compact` сравнивай размеры снимков внутри одного плана.
 - Текущие excludes, retention и разбор переполнения репо — `ENVIRONMENT.md` → «Бэкапы (Backrest/restic)».
 </important>
 
@@ -168,7 +168,7 @@ Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
 <important if="you are working with /mnt/data, the RAID array, DATA_PATH, or deleting old data directories">
 
 - **`/mnt/data` = RAID1 `/dev/md0`** (2× 6 ТБ, ext4, UUID в fstab). Норма: `cat /proc/mdstat` → `[2/2] [UU]`.
-- **`/mnt/data-tmp.DELETE-20260818` хранить, пока нет холодной копии на диске `sdd`** — до неё это единственный второй экземпляр данных. Зеркало ≠ бэкап: `/mnt/data/users` не входит ни в один restic-план.
+- **`/mnt/data-tmp.DELETE-20260818` хранить, пока нет холодной копии на диске `sdd`** — из `/mnt/data/users` в restic идут только три базы Obsidian (планы `Vaults-*`).
 - При незамонтированном массиве деплой сервисов с данными прерывается (`check_data_mount` в `scripts/docker/_lib.sh`), каталог под точкой монтирования защищён `chattr +i`.
 - Подробности — `ENVIRONMENT.md` → «RAID1».
 </important>

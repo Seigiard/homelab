@@ -48,6 +48,8 @@ homelab/
 ./scripts/docker/status.sh           # State, restart count, last exit, image ID and image creation time
 ```
 
+Before deploying all services, complete [rclone setup](#1-configure-rclone) for Backrest.
+
 After first deployment, containers auto-start on reboot (`restart: unless-stopped`).
 `container-drift-watch.timer` checks every five minutes for a changed container image
 or a growing restart count and sends a Home Assistant phone notification.
@@ -134,8 +136,9 @@ First start, from the laptop on `main`, in this order:
 
 Executor creates its auth and
 encryption keys in `/app/data`, bind-mounted at
-`appdata/executor/data`; Backrest includes this directory in its appdata
-backup. The database and generated encryption key must stay together. To
+`appdata/executor/data`; Backrest saves the keys there and takes SQLite copies
+from `appdata/executor/dump`. It excludes live SQLite files. Restore the database
+and its matching encryption key together. To
 upgrade the pinned beta image: `./scripts/docker/stop.sh executor`, copy
 `appdata/executor/data` while the container is stopped (a copy of a running
 database can be inconsistent), change the tag, then
@@ -159,8 +162,9 @@ First start, from the laptop on `main`, in this order:
 4. Open `https://home.tailc9825c.ts.net:4444` and create the admin account at once.
 
 Data lives in `appdata/infisical/postgres` and `appdata/infisical/redis`.
-Backrest copies the Postgres directory while the database runs, so take a
-consistent copy with `docker exec infisical-db pg_dump -U infisical infisical`.
+The `infisical-db-dump` container runs `pg_dump` on startup and at 02:45 daily.
+Backrest saves `appdata/infisical/dump/infisical.sql` and excludes the live
+PostgreSQL directory. Restore the dump with the original encryption key.
 
 ## Adding New Services
 
@@ -266,7 +270,7 @@ HOSTNAME="home"
 
 ### 1. Configure rclone
 
-rclone is installed automatically. Configure a remote for backups:
+Setup installs rclone. Configure both backup remotes on the server:
 
 ```bash
 rclone config
@@ -279,32 +283,61 @@ The server currently uses two remotes:
 | `dropbox`    | Dropbox                       | ~10 GB   |
 | `ftp-backup` | HostBrr StorageBox (over FTP) | 1 TB     |
 
-A copy of the finished config lives in 1Password as "RClone conf" — Backrest
-mounts it read-only from `~/.config/rclone`.
-
-Verify configuration:
+Keep the host config in 1Password as "RClone conf". Before deploying
+Backrest, run this once as the server user. It copies only the two backup
+remotes from the unencrypted host config. It stops if the destination file
+already exists.
 
 ```bash
-rclone listremotes        # Should show: dropbox: ftp-backup:
-rclone about dropbox:     # Quota — watch the free space, see below
+(
+  set -eu
+  umask 077
+  dir="$HOME/.config/backrest-rclone"
+  mkdir -p "$dir"
+  test ! -e "$dir/rclone.conf"
+  tmp=$(mktemp "$dir/.seed.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  awk '/^\[/ { keep = /^\[(dropbox|ftp-backup)\]$/ } keep' \
+    "$HOME/.config/rclone/rclone.conf" > "$tmp"
+  rclone --config "$tmp" listremotes | grep -Fx 'dropbox:'
+  rclone --config "$tmp" listremotes | grep -Fx 'ftp-backup:'
+  mv "$tmp" "$dir/rclone.conf"
+)
 ```
+
+Backrest needs a writable directory to replace the config when Dropbox
+refreshes its OAuth token. The container runs as root and can take ownership
+of its copy. The host keeps its own config and Google Drive credentials.
+Keep the separate config outside `appdata` and Git. After changing credentials,
+update the corresponding remote with `docker exec -it backrest rclone config`
+and keep the recovery copy in 1Password current.
 
 ### 2. Configure Backrest
 
-After deploying Backrest (`./scripts/docker/deploy.sh backrest`):
+Deploy with `./scripts/docker/deploy.sh backrest` and verify both remotes:
 
-1. Open http://backup.home.local
-2. **Add Repository**:
-   - URI: `rclone:dropbox:backups` (or `rclone:ftp-backup:<path>`)
-   - Password: create a strong encryption password (save it!)
-3. **Add Backup Plan**:
-   - Path: `/backup/appdata` → container configs
-   - Schedule: `0 3 * * *` (daily at 3 AM)
-   - Retention: daily 7 / weekly 4 / monthly 2 on Dropbox, monthly 6 on the StorageBox
-4. **Test**: Run backup manually, verify the snapshot appears
+```bash
+docker exec backrest rclone listremotes
+docker exec backrest rclone about dropbox:
+docker exec backrest rclone lsd ftp-backup:
+```
 
-`/mnt/data/users` is deliberately *not* in any plan — the mount
-`/backup/users:ro` exists in the container but nothing references it.
+Open http://backup.home.local and add both repositories. Use
+`rclone:dropbox:backups` and `rclone:ftp-backup:domains/949745329.xyz/public_ftp/backup/`.
+Keep the restic passwords in a password manager. When restoring, use the
+existing passwords.
+
+Create two daily plans per repository. Use server local time.
+
+| Plans | Time | Paths |
+| --- | --- | --- |
+| `Dropbox`, `FtpBackup` | 03:00 | `/backup/appdata` |
+| `Vaults-Dropbox`, `Vaults-FtpBackup` | 03:20 | `/backup/users/andrew/sync/knowledge-base`, `/backup/users/andrew/sync/knowledge-base-family`, `/backup/users/andrew/sync/ttrpg` |
+
+Keep 7 daily and 4 weekly snapshots per plan, plus 2 monthly on Dropbox
+and 6 monthly on StorageBox. Apply the separate exclusions in
+`ENVIRONMENT.md` before the first backup. Verify a snapshot for each plan.
+Only these three Obsidian vaults are covered under `/mnt/data/users`.
 
 Backrest uses [restic](https://restic.net/) for encrypted, deduplicated backups.
 The plan config (repos, excludes, retention) lives in
@@ -324,8 +357,7 @@ Two rules worth remembering:
 - **Retention pins mistakes.** One snapshot that accidentally caught 3 GB of
   Ollama model weights landed in the monthly bucket, where it would have sat for
   six months. Check the size column: `restic snapshots --no-lock --compact`
-  should read as an even line, and any outlier means something large slipped
-  past the excludes.
+  should stay roughly level within each plan. Investigate sudden increases.
 
 ## SSL Setup (HTTPS for Local Access)
 

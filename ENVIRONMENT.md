@@ -155,7 +155,7 @@ sudo mdadm --detail /dev/md0
 
 **Замена сбойного диска:** `sudo mdadm --manage /dev/md0 --fail /dev/sdX --remove /dev/sdX`, физически заменить, затем `sudo mdadm --manage /dev/md0 --add /dev/sdY` и следить за `resync` в `/proc/mdstat`. Зеркало ≠ бэкап: удаление файла удаляет его с обоих дисков, поэтому холодная копия на `sdd` нужна отдельно.
 
-**`/mnt/data-tmp.DELETE-20260818`** — данные до переезда на зеркало (переезд 2026-08-18, каталог переименован 2026-08-19). Пока нет холодной копии на `sdd`, это единственный второй экземпляр `/mnt/data/users`: restic его не бэкапит. Удалять только после первой копии (план — `PLAN.md`).
+**`/mnt/data-tmp.DELETE-20260818`** — данные до переезда на зеркало (переезд 2026-08-18, каталог переименован 2026-08-19). Из `/mnt/data/users` restic копирует только три базы Obsidian. Удалять каталог только после первой холодной копии на `sdd` (план — `PLAN.md`).
 
 **SMART-наблюдение** (`/etc/smartd.conf`, генерится из `scripts/bootstrap.sh`) покрывает оба диска зеркала и диск холодного бэкапа. Диски адресуются через `/dev/disk/by-id/` — буквы `sdX` раздаются в порядке обнаружения, поэтому изъятие любого диска переименовало бы остальные и наблюдение молча переехало бы на чужое устройство. Длинный тест у второго диска зеркала стоит на сутки позже, чем у первого: одновременное сканирование обеих половин упирается в диски и тормозит массив. Флаг `-n standby` не даёт будить спящий диск ради опроса, `-d removable` позволяет диску холодного бэкапа отсутствовать без ошибки при старте. Добавить новый диск = дописать строку с его `by-id`-именем; после этого нужен только `sudo systemctl restart smartd`, **не** прогон `bootstrap.sh` целиком (он делает рекурсивный `chown`, см. ниже). Имена: `ls -l /dev/disk/by-id/ata-* | grep -v part`.
 
@@ -216,16 +216,28 @@ docker exec ttrpg-map-viewer bun -e 'fetch("http://127.0.0.1:3000/internal/statu
 | Dropbox     | `dropbox:backups`                                     | ~10 ГБ | daily 7 / weekly 4 / monthly 2 | раз в неделю |
 | StorageBox  | `ftp-backup:domains/949745329.xyz/public_ftp/backup/` | 1 ТБ   | daily 7 / weekly 4 / monthly 6 | раз в месяц  |
 
-Оба плана бэкапят только `/backup/appdata`. Снапшот после excludes — 279 МиБ
-(2026-12-04; в сентябре было 233 МБ, рост — копии баз Executor ~50 МиБ).
-**`/mnt/data/users` не бэкапится ни одним планом** — маунт `/backup/users:ro` в
-контейнере есть, но в планах не используется.
+В каждом репозитории два ежедневных плана. Время местное. Размеры указаны
+для снимков 20 декабря 2026 года после исключений.
+
+| Планы | Время | Источники в контейнере | Размер |
+| --- | --- | --- | --- |
+| `Dropbox`, `FtpBackup` | 03:00 | `/backup/appdata` | 324 МиБ |
+| `Vaults-Dropbox`, `Vaults-FtpBackup` | 03:20 | `/backup/users/andrew/sync/{knowledge-base,knowledge-base-family,ttrpg}` | 739 МиБ |
+
+В обоих планах `Vaults-*` исключены `**/.obsidian/plugins/text-extractor/cache`,
+`**/.stfolder`, `**/.stversions`, `**/.syncthing.*.tmp` и `**/~syncthing~*`.
+Общие исключения appdata (`logs`, `cache`, `tmp`, `*.log`) могли бы пропустить
+заметки и историю `.git/logs`. Поэтому у баз отдельные планы.
+
+**Остальное в `/mnt/data/users` не бэкапится ни одним планом**, включая
+`andrew/sync/documents`. Новая база Obsidian → дописать её путь в оба плана
+`Vaults-*`, сначала проверив размер: `du -sh`.
 
 Actual Budget (`appdata/actual-budget`: `server-files/account.sqlite` и
 `user-files/`) и Open WebUI (`appdata/open-webui/webui.db`) входят в оба плана
-без отдельных правил. Его SQLite копируется
-вживую; в 03:00 синхронизаций нет, поэтому копия согласована. Восстановление —
-вернуть каталог целиком при остановленном контейнере.
+appdata. Backrest читает SQLite работающего приложения. Перед восстановлением
+проверь целостность копии. Для восстановления останови контейнер и верни
+каталог целиком.
 
 Конфиг планов — `appdata/backrest/config/config.json` (в git не лежит, при правке
 снаружи: `docker stop backrest` → `docker cp` → `docker start`; backrest сам
@@ -251,25 +263,36 @@ sqlite всё равно несогласованная, конфиг HA леж�
 «Executor»), `hermes/data/**/*.db*` (вместо них — копии в `hermes/dump/`) и
 служебные каталоги Hermes, см. «Hermes Agent».
 
-Проверка состояния. Всё делается изнутри контейнера: rclone.conf смонтирован
-только там, а `restic` лежит в образе. Переменные `RESTIC_*` в контейнере не
-заданы — передавать через `docker exec -e` (пароль репозитория — в
-`config.json`):
+**Настройки rclone.** Backrest монтирует `~/.config/backrest-rclone` пользователя
+сервера в `/root/.config/rclone` с правом записи. Первичное заполнение описано
+в `README.md` → Backup Setup. Каталог содержит только `dropbox` и `ftp-backup`
+и не входит в бэкапы. Исходный конфиг хоста хранится отдельно в
+`~/.config/rclone`, копия в 1Password — «RClone conf». После смены пароля или
+повторной авторизации обнови нужное подключение в контейнере через
+`docker exec -it backrest rclone config`. Изменения хоста туда не копируются.
+
+При обновлении токена Dropbox rclone создаёт временный файл рядом с
+`rclone.conf` и заменяет старый файл. Монтирование одного файла или каталога
+только для чтения мешает замене. При ошибке `Failed to save config` проверь
+права на каталог и сообщения в stderr, даже если команда показала квоту.
+Контейнер может записать файл от root с режимом 600. Данные в
+`/backup/appdata` и `/backup/users` остаются доступны только для чтения.
+
+Проверяй подключения из контейнера. Для прямого запуска restic нужны пароль и
+URI репозитория из конфига Backrest. Передай их через переменные окружения
+без значений в командной строке.
 
 ```bash
-docker exec backrest rclone about dropbox:        # сколько свободно
-docker exec -e RESTIC_PASSWORD=<пароль> -e RESTIC_REPOSITORY=rclone:dropbox:backups \
-  backrest restic snapshots --no-lock --compact   # колонка размеров ровная?
+docker exec backrest rclone listremotes
+docker exec backrest rclone about dropbox:
+# Export RESTIC_PASSWORD and RESTIC_REPOSITORY in the host shell first.
+docker exec -e RESTIC_PASSWORD -e RESTIC_REPOSITORY backrest restic snapshots --no-lock --compact
 ```
 
-Выброс в колонке размеров = что-то крупное проскочило мимо excludes. Разложить
-толстый снапшот по каталогам:
-`restic ls -l --no-lock <id>` и просуммировать размеры по второму уровню пути.
-
-`--no-lock` обязателен, если репо уже полон: иначе restic упрётся в запись
-lock-файла и не выполнит даже чтение. Операции backrest в контейнере при этом
-идут своим чередом — команды выше репозиторий не блокируют, но запускать их
-одновременно с бэкапом по расписанию (03:00) не стоит.
+Сравнивай размеры снимков одного плана. При резком росте проверь файлы
+командой `restic ls -l --no-lock <id>`. Запускай проверку вне времени бэкапов
+и обслуживания репозитория. При заполненной квоте `--no-lock` позволяет
+читать снимки без создания файла блокировки.
 
 ### Сетевые шары (Samba)
 
@@ -299,7 +322,7 @@ lock-файла и не выполнит даже чтение. Операции
 
 - **Receive Only папки должны иметь `Ignore Permissions = on`.** Файлы пишутся внутри контейнера от `root:root` (PUID/PGID из compose эта сборка не применяет), а permission-биты приходят с macOS-источника и не совпадают. Без Ignore Permissions Syncthing помечает каждый файл как «Locally Changed» (видно по сотням items с суммарным размером ~0 B) и в режиме Receive Only **застревает на полпути**, не докачивая остальное.
 - Фикс застрявшей папки: Edit → Advanced → `Ignore Permissions` → Save → **Revert Local Changes** → дождаться, пока Local State догонит Global State.
-- **Папки и партнёры настраиваются вручную в UI** — актуальный список смотреть на сервере: `docker exec syncthing grep -o '<folder id=[^>]*>' /var/syncthing/config/config.xml`. Правило: все папки на сервере — **Receive Only**. Сервер только принимает изменения и сам партнёрам ничего не отправляет, поэтому при работах с деревом данных сценарий «сервер разослал удаление» закрыт. Каталог, который не входит ни в одну папку, Syncthing не трогает, и сервер может писать в него сам.
+- **Папки и партнёры настраиваются вручную в UI** — актуальный список смотреть на сервере: `docker exec syncthing grep -o '<folder id=[^>]*>' /var/syncthing/config/config.xml`. Перед правкой проверь тип папки. Семейная база `knowledge-base-family` работает в режиме **Send & Receive** и передаёт удаления другим устройствам. Остальные папки на 20 декабря 2026 года работают в режиме **Receive Only**. Каталог, который не входит ни в одну папку, Syncthing не трогает, и сервер может писать в него сам.
 - **`.stignore` для точки монтирования `rpg-guides`.** `opds-generator` монтирует `public/ttrpg/rpg-guides` внутрь `/books/rpg-guides`, то есть внутрь смонтированной только для чтения `public/library`. Каталог-приёмник обязан физически существовать в `library`, иначе контейнер не стартует (`error mounting ... read-only file system`). Но для Syncthing он чужеродный: 2026-08-18 папка BookLibrary его удалила, и сервис перестал подниматься. Решение — `/mnt/data/public/library/.stignore` со строкой `/rpg-guides`: Syncthing перестаёт видеть каталог (в панели папки появляется «Reduced by ignore patterns»), метка `Local Additions` не возникает, а `Revert Local Changes` его не сносит. Файл `.stignore` не синхронизируется и локален для этой машины.
 - **`Revert Local Changes` в Receive Only-папке уничтожает всё, чего нет у партнёра** — включая каталоги, созданные на сервере под точки монтирования. Не нажимать, не убедившись, что в папке нет ничего только-локального.
 
@@ -476,7 +499,8 @@ compose). Работает как gateway мессенджеров: бот са�
 - **Данные:** `appdata/librarium` — `librarium.db` (SQLite: аккаунты, vault-ы,
   доступы, настройки), поисковый индекс, `logs/`, `.plugins_config.json`.
   Индекс пересобирается из файлов, аккаунты и доступы — нет. Сами заметки лежат в
-  `/mnt/data/users`, и в restic-планы не входят.
+  `/mnt/data/users`; в restic они идут планами `Vaults-*`, см. «Бэкапы
+  (Backrest/restic)».
 
 ## Сеть
 
@@ -577,7 +601,7 @@ FallbackDNS=1.1.1.1 1.0.0.1
 #### Executor
 
 - **Данные:** весь `/app/data` хранится в `appdata/executor/data` и бэкапится Backrest вместе со сгенерированным `encryption.key`. Потеря ключа делает сохранённые credentials нечитаемыми.
-- **Базы в бэкапе — копии, не живые файлы.** Sidecar `executor-db-dump` (образ `homelab/executor-db-dump:local`, `alpine` + `sqlite`, собирается на сервере из `services/executor/db-dump/`) при старте и каждый день в 02:45 копирует все `*.sqlite` из `data/product` и `data/workerd` в `appdata/executor/dump/` с теми же относительными путями: через SQLite backup API, с `integrity_check`. Живые `data/**/*.sqlite*` исключены из обоих планов Backrest. Основная база — Postgres Executor, хранимый блоками внутри SQLite (`executor_pg_files`, `executor_pg_blocks`): копия согласована как снимок диска, Postgres поднимается с неё через обычное восстановление после сбоя.
+- **Базы в бэкапе — копии, не живые файлы.** Sidecar `executor-db-dump` (образ `homelab/executor-db-dump:local`, `alpine` + `sqlite`, собирается на сервере из `services/executor/db-dump/`) при старте и каждый день в 02:45 копирует все `*.sqlite` из `data/product` и `data/workerd` в `appdata/executor/dump/` с теми же относительными путями: через SQLite backup API, с `integrity_check`. Живые `data/**/*.sqlite*` исключены из обоих планов appdata. Основная база — Postgres Executor, хранимый блоками внутри SQLite (`executor_pg_files`, `executor_pg_blocks`): копия согласована как снимок диска, Postgres поднимается с неё через обычное восстановление после сбоя.
 - **Пересборка `executor-db-dump`:** `ship.sh` и `deploy.sh` готовый образ не пересобирают. После правки `dump.sh` или `Dockerfile`, а также чтобы обновить `alpine` и `sqlite`: `./scripts/local/hl './scripts/docker/rebuild.sh executor'`. Команда перезапускает и сам Executor.
 - **`executor-db-dump` в состоянии `unhealthy`** — последняя полная копия старше 25 ч. Причина — в `docker logs executor-db-dump`.
 - **Восстановление:** `./scripts/docker/stop.sh executor` → скопировать файлы из `dump/` на их места в `data/` → удалить рядом с ними `*.sqlite-wal` и `*.sqlite-shm` → `./scripts/docker/deploy.sh executor`. Проверено 2026-12-04: 14 баз, у основной число строк во всех таблицах совпало с живой. Запуск Executor на копии не проверялся: второй экземпляр выполнил бы фоновые задачи приложений.
@@ -625,7 +649,7 @@ FallbackDNS=1.1.1.1 1.0.0.1
 - **Проверка:** шаг 14 идемпотентен и заканчивается пробой из VM. `Isolation OK` = интернет есть, порты 22/53/80/445 хоста, LAN-адреса и роутера закрыты. `Connection refused` в пробе — ответ `reject` файрвола: на этих портах хост слушает.
 - **Бэкап — две части**, обе делает `scripts/agent-vm-backup.sh` по таймеру `agent-vm-backup.timer` (вс 04:30); аргумент `state` или `image` запускает одну.
   - **`image`:** VM целиком в `/mnt/data/backups/incus/`, 3 последних файла (`AGENT_VM_BACKUP_*`). 3.8 ГБ, 8 минут (2026-11-30). Копия только дома, на RAID: в Dropbox-репозиторий (10 ГБ) она не помещается. Восстановление: `incus import <файл>`.
-  - **`state`:** ключи VM и входы агентов (`AGENT_VM_STATE_PATHS`) архивом в `appdata/agent-vm/state.tar.gz`. Оба плана Backrest бэкапят `appdata`, поэтому архив уходит в Dropbox и StorageBox без правки конфига Backrest. После нового входа агента в VM запустить `./scripts/agent-vm-backup.sh state` вручную, иначе он попадёт в архив только в воскресенье.
+  - **`state`:** ключи VM и входы агентов (`AGENT_VM_STATE_PATHS`) архивом в `appdata/agent-vm/state.tar.gz`. Планы `Dropbox` и `FtpBackup` бэкапят `appdata`, поэтому архив уходит в Dropbox и StorageBox без правки конфига Backrest. После нового входа агента в VM запустить `./scripts/agent-vm-backup.sh state` вручную, иначе он попадёт в архив только в воскресенье.
 - **Снапшоты** лежат на том же SSD, что и VM, и от его отказа не спасают. `base` — чистая VM сразу после установки. Перед рискованной работой: `incus snapshot create agents <имя>`, откат: `incus snapshot restore agents <имя>`.
 
 **Грабли:**
