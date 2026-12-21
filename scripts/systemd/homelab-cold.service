@@ -1,0 +1,13 @@
+[Unit]
+Description=Verified file backup of the data mirror
+After=local-fs.target
+[Service]
+Type=oneshot
+PrivateMounts=yes
+ReadOnlyPaths=/mnt/data
+Nice=15
+IOAccounting=yes
+UMask=0077
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 -I /var/lib/homelab-cold/weekly/cold-weekly.py
+ExecStopPost=/usr/bin/python3 -I /var/lib/homelab-cold/weekly/cold-weekly.py --notify

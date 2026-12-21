@@ -134,6 +134,7 @@ echo 'concurrent edit deferred without rereading archive'
 # given
 mkdir -p origin/{users,appdata,backups,public}
 for folder in users appdata backups public; do echo "$folder" >"origin/$folder/sample"; done
+truncate -s 1073741825 origin/backups/sample
 echo unchanged >origin/untouched
 touch -d @1700000000.1 origin/users/sample
 cp -a origin .first

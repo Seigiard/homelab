@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Finish the existing first copy only after the legacy comparison found differences."""
 
+import argparse
 import datetime
 import fcntl
 import hashlib
 import os
 import runpy
+import shutil
 import stat
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 BASE = Path("/var/lib/homelab-cold")
@@ -73,19 +76,20 @@ def metadata(file):
 
 
 def restore(source, stage, base):
-    with tempfile.TemporaryDirectory(dir=base) as tmp:
-        for folder in FOLDERS:
+    for folder in FOLDERS:
+        limit = shutil.disk_usage(base).free - 8 * 1024**3
+        with tempfile.TemporaryDirectory(dir=base) as tmp:
             out = Path(tmp) / folder
             for root, _, names in os.walk(stage / folder):
                 for name in names:
                     file = Path(root) / name
                     info = file.lstat()
-                    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1024**3:
+                    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
                         continue
                     src = source / file.relative_to(stage)
                     if src.resolve() != src or not src.is_file() or metadata(src) != metadata(file):
                         continue
-                    subprocess.run(["rsync", "-aAX", "--numeric-ids", "--", file, out], check=True)
+                    subprocess.run(["rsync", "-aAXS", "--numeric-ids", "--", file, out], check=True)
                     subprocess.run(["cmp", "--", src, out], check=True)
                     require(metadata(src) == metadata(out), "Restore metadata mismatch")
                     print("restored", folder, flush=True)
@@ -115,7 +119,46 @@ def check_source():
     require(all((SOURCE / f).is_dir() for f in FOLDERS), "Missing source tree")
 
 
-def finish():
+def require_device(part, mount):
+    require(
+        part.is_block_device()
+        and read("blkid", "-s", "UUID", "-o", "value", part) == UUID
+        and read("lsblk", "-dnro", "PKNAME", part) == part.with_name(part.name[:-6]).resolve().name
+        and not read("lsblk", "-dnro", "MOUNTPOINTS", part)
+        and not mount.is_mount()
+        and mount.resolve() == mount,
+        "Unexpected backup disk",
+    )
+
+
+@contextmanager
+def backup_disk():
+    check_source()
+    require_device(PART, MOUNT)
+    subprocess.run(["mount", "-t", "ext4", "-o", "nodev,nosuid,noexec", PART, MOUNT], check=True)
+    try:
+        require(read("findmnt", "-rnM", MOUNT, "-o", "UUID") == UUID, "Wrong mount")
+        yield
+    finally:
+        subprocess.run(["umount", MOUNT], check=True)
+    require(not MOUNT.is_mount(), "Backup disk still mounted")
+
+
+def restore_checkpoint():
+    invocation = "f535f7f3fa674857ae83af15cd0c97de"
+    stamp = "20261221T203644Z"
+    log = read("journalctl", "_SYSTEMD_INVOCATION_ID=" + invocation, "-o", "cat", "--no-pager")
+    require(
+        "RuntimeError: No stable restore sample for backups" in log
+        and "WARNING: 2 paths deferred" in log
+        and hashlib.sha256((BASE / (stamp + ".json")).read_bytes()).hexdigest()
+        == "cbafc7e88a7b4b5a689ee489ec381d32da1e85afcf0d73a8bfb7dec8316f694e",
+        "No matching completed verification",
+    )
+    return stamp
+
+
+def finish(restore_only):
     state = read(
         "systemctl",
         "show",
@@ -124,39 +167,30 @@ def finish():
         "InvocationID,ActiveState,Result,ExecMainStatus",
     )
     completed = completed_report(BASE, dict(line.split("=", 1) for line in state.splitlines()))
-    check_source()
-    require(
-        PART.is_block_device()
-        and read("blkid", "-s", "UUID", "-o", "value", PART) == UUID
-        and read("lsblk", "-dnro", "PKNAME", PART) == PART.with_name(PART.name[:-6]).resolve().name
-        and not read("lsblk", "-dnro", "MOUNTPOINTS", PART)
-        and not MOUNT.is_mount()
-        and MOUNT.resolve() == MOUNT,
-        "Unexpected backup disk",
+    stamp = (
+        restore_checkpoint()
+        if restore_only
+        else datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
     )
-    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
     stage = MOUNT / ".first"
     dest = MOUNT / stamp
-    verify = runpy.run_path(str(Path(__file__).with_name("cold-full-check.py")))["check_live"]
-    subprocess.run(["mount", "-t", "ext4", "-o", "nodev,nosuid,noexec", PART, MOUNT], check=True)
-    try:
+    with backup_disk():
         require(
-            read("findmnt", "-rnM", MOUNT, "-o", "UUID") == UUID
-            and stage.resolve() == stage
+            stage.resolve() == stage
             and not stage.is_mount()
             and all((stage / f).is_dir() and not (stage / f).is_symlink() for f in FOLDERS)
             and not os.path.lexists(dest),
             "Unexpected staging directory",
         )
-        deferred = verify(SOURCE, stage, None, BASE / "started", BASE / (stamp + ".json"), completed)
+        deferred = True
+        if not restore_only:
+            verify = runpy.run_path(str(Path(__file__).with_name("cold-full-check.py")))["check_live"]
+            deferred = verify(SOURCE, stage, None, BASE / "started", BASE / (stamp + ".json"), completed)
         restore(SOURCE, stage, BASE)
         check_source()
         subprocess.run(["sync", "-f", MOUNT], check=True)
         stage.rename(dest)
         subprocess.run(["sync", "-f", MOUNT], check=True)
-    finally:
-        subprocess.run(["umount", MOUNT], check=True)
-    require(not MOUNT.is_mount(), "Backup disk still mounted")
     with (BASE / "verified").open("x") as receipt:
         receipt.write(stamp + "\n")
     print("verified-with-changes" if deferred else "verified", stamp)
@@ -167,4 +201,6 @@ if __name__ == "__main__":
     os.umask(0o077)
     with open("/run/lock/homelab-cold.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        finish()
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--restore-only", action="store_true")
+        finish(parser.parse_args().restore_only)
