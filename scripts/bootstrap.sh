@@ -410,7 +410,7 @@ configure_smartd() {
 # -n standby:   never spin a sleeping disk up just to poll it
 
 # RAID1 mirror, member 1
-/dev/disk/by-id/ata-ST6000VN006-2ZM186_WVX10XE1 -d removable -n standby -a -o on -S on -s (S/../.././01|L/../../6/02) -W 4,45,55 -m root -M exec /usr/share/smartmontools/smartd-runner
+/dev/disk/by-id/ata-ST6000VN006-2ZM186_WVX10XE1 -d removable -n standby -a -o on -S on -s (S/../.././23|L/../../6/02) -W 4,45,55 -m root -M exec /usr/share/smartmontools/smartd-runner
 
 # RAID1 mirror, member 2 — long test one day after member 1, so the two halves
 # of the mirror are never both busy scanning
