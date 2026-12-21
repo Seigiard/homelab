@@ -163,6 +163,17 @@ ensure_service_dirs() {
     done
 }
 
+# Recreating a managed container would restore Compose's automatic startup
+# before the array is mounted and invalidate the saved rollback inventory.
+check_raid_maintenance() {
+    local service="$1"
+    [[ -d /var/lib/homelab-raid ]] || return 0
+    if [[ "$service" == glances ]] || grep -Eq '(^|[^[:alnum:]_])DATA_PATH([^[:alnum:]_]|$)|/mnt/data' "$SERVICES_DIR/$service/docker-compose.yml"; then
+        log_error "RAID pilot active. Manage $service via homelab-data@$service.service until rollback."
+        return 1
+    fi
+}
+
 # Aborts if the service stores data on a filesystem that fstab knows but is not
 # mounted (e.g. the RAID1 mirror failed to assemble; fstab carries `nofail`, so
 # boot succeeds and /mnt/data is an empty directory on the root filesystem).
@@ -190,6 +201,7 @@ check_data_mount() {
 
 do_deploy() {
     local service="$1"
+    check_raid_maintenance "$service" || return 1
     validate_service "$service" || return 1
     check_data_mount "$SERVICES_DIR/$service/docker-compose.yml" || return 1
 
@@ -203,6 +215,7 @@ do_deploy() {
 
 do_stop() {
     local service="$1"
+    check_raid_maintenance "$service" || return 1
     local service_dir="$SERVICES_DIR/$service"
 
     if [[ -f "$service_dir/docker-compose.yml" ]]; then
@@ -214,6 +227,7 @@ do_stop() {
 
 do_remove() {
     local service="$1"
+    check_raid_maintenance "$service" || return 1
     local service_dir="$SERVICES_DIR/$service"
     local compose_file="$service_dir/docker-compose.yml"
 
@@ -257,6 +271,7 @@ do_purge() {
 
 do_rebuild() {
     local service="$1"
+    check_raid_maintenance "$service" || return 1
     validate_service "$service" || return 1
     check_data_mount "$SERVICES_DIR/$service/docker-compose.yml" || return 1
 

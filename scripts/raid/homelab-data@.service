@@ -1,0 +1,17 @@
+[Unit]
+Description=RAID consumer %i
+BindsTo=mnt-data.mount docker.service
+After=mnt-data.mount docker.service
+PartOf=docker.service
+
+[Service]
+ExecStartPre=/usr/bin/python3 /var/lib/homelab-raid/raid.py check
+ExecStart=/usr/bin/docker start -a %i
+ExecStop=/usr/bin/docker stop -t 60 %i
+SuccessExitStatus=143
+Restart=always
+RestartSec=10
+TimeoutStopSec=80
+
+[Install]
+WantedBy=docker.service

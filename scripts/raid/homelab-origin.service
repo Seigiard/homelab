@@ -1,0 +1,13 @@
+[Unit]
+Description=RAID1 snapshot origin
+DefaultDependencies=no
+After=systemd-udev-trigger.service local-fs-pre.target
+Before=mnt-data.mount umount.target
+Conflicts=umount.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /var/lib/homelab-raid/raid.py up
+ExecStop=/usr/bin/python3 /var/lib/homelab-raid/raid.py down
+TimeoutStartSec=28
