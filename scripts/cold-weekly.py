@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish a new, checked tree on the cold disk without pruning older versions."""
+"""Keep the three latest accepted trees on the cold disk."""
 
 import datetime
 import fcntl
@@ -7,6 +7,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ storage = runpy.run_path(str(HERE / "cold-finish-first.py"))
 BASE, MOUNT, SOURCE = (storage[k] for k in ("BASE", "MOUNT", "SOURCE"))
 require_device = storage["require_device"]
 require = storage["require"]
+KEEP = 3
 WEBHOOK = "http://127.0.0.1:8123/api/webhook/homelab-container-drift"
 
 
@@ -33,7 +35,24 @@ def replace(path, text):
         os.close(fd)
 
 
+def accepted(base):
+    current = (base / "verified").read_text().strip()
+    history = base / "previous-versions"
+    stamps = history.read_text().splitlines() if history.exists() else []
+    # A crash between the history write and the verified update leaves current in both.
+    if not stamps or stamps[-1] != current:
+        stamps.append(current)
+    require(
+        stamps == sorted(set(stamps)) and all(re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", s) for s in stamps),
+        "Invalid version history",
+    )
+    return stamps
+
+
 def record(base, stamp, mode):
+    stamps = accepted(base)
+    require(stamps[-1] < stamp, "Version out of order")
+    replace(base / "previous-versions", "\n".join(stamps))
     replace(base / "verified", stamp)
     if mode in ("full", "full-with-changes"):
         replace(base / "last-full", datetime.date.today().isoformat())
@@ -127,13 +146,51 @@ def copy_version(source, disk, base, stamp):
     return mode
 
 
+def rotate(disk, base, mount):
+    stamps = accepted(base)
+    if len(stamps) <= KEEP:
+        return
+    with mount():
+        if disk == MOUNT:
+            require(
+                storage["read"]("findmnt", "-rnR", "-M", disk, "-o", "TARGET") == str(disk),
+                "Nested backup mount",
+            )
+        require(shutil.rmtree.avoids_symlink_attacks, "Unsafe recursive removal")
+        for stamp in stamps:
+            tree = disk / stamp
+            if stamp in stamps[:-KEEP] and not os.path.lexists(tree):
+                continue
+            require(
+                tree.resolve() == tree and tree.is_dir() and tree.stat().st_dev == disk.stat().st_dev,
+                "Unsafe version directory",
+            )
+            if stamp in stamps[-KEEP:]:
+                require(
+                    all((tree / f).is_dir() and not (tree / f).is_symlink() for f in storage["FOLDERS"]),
+                    "Unsafe retained version",
+                )
+        for stamp in stamps[:-KEEP]:
+            tree = disk / stamp
+            if tree.exists():
+                shutil.rmtree(tree)
+                print("removed", stamp, flush=True)
+    replace(base / "previous-versions", "\n".join(stamps[-KEEP:-1]))
+
+
+def publish(source, disk, base, stamp, mount):
+    with mount():
+        mode = copy_version(source, disk, base, stamp)
+    record(base, stamp, mode)
+    rotate(disk, base, mount)
+    return mode
+
+
 def backup():
     with (Path("/run/lock") / "homelab-cold.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
-        with storage["backup_disk"]():
-            mode = copy_version(SOURCE, MOUNT, BASE, stamp)
-        record(BASE, stamp, mode)
+        mode = publish(SOURCE, MOUNT, BASE, stamp, storage["backup_disk"])
         report = BASE / (stamp + ".json")
         count = len(json.loads(report.read_text())) if report.exists() else 0
         print("verified", stamp, mode, "deferred", count, "unmounted result=0", flush=True)

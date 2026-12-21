@@ -11,6 +11,7 @@ script="$tmp/weekly/cold-weekly.py"
 cd "$tmp"
 python3 - "$script" <<'PY'
 import datetime, os, runpy, shutil, sys
+from contextlib import contextmanager
 from pathlib import Path
 w = runpy.run_path(sys.argv[1])
 root = Path.cwd()
@@ -48,6 +49,60 @@ assert os.path.samefile(disk/one/"backups/sample",disk/two/"backups/sample")
 assert (disk/one/"public/sample").read_text() == "public"
 assert (disk/two/"public/sample").read_text() == "updated"
 print("PASS version reuse and recovery")
+
+@contextmanager
+def mounted():
+    yield
+
+three, four = "20260105T000000Z", "20260106T000000Z"
+orphan = disk/"20260101T120000Z"
+shutil.copytree(disk/old,orphan)
+assert all((disk/name).is_dir() for name in (old,one,two))
+(src/"appdata/sample").unlink()
+failed = "20260104T000000Z"
+try:
+    w["publish"](src,disk,base,failed,mounted)
+except RuntimeError as err:
+    assert "No stable restore sample" in str(err)
+else:
+    raise AssertionError("failed restore accepted")
+assert (base/"verified").read_text().strip() == two
+assert all((disk/name/"appdata/sample").is_file() for name in (old,one,two))
+(src/"appdata/sample").write_text("appdata")
+
+@contextmanager
+def failed_unmount():
+    yield
+    raise RuntimeError("unmount failed")
+
+try:
+    w["publish"](src,disk,base,"20260104T120000Z",failed_unmount)
+except RuntimeError as err:
+    assert "unmount failed" in str(err)
+else:
+    raise AssertionError("failed unmount accepted")
+assert (base/"verified").read_text().strip() == two
+assert (disk/old).exists()
+w["publish"](src,disk,base,three,mounted)
+assert not (disk/old).exists()
+assert (disk/one/"users/note").read_text() == "recover me"
+assert os.path.samefile(disk/one/"backups/sample",disk/three/"backups/sample")
+(disk/two).rename(root/"outside")
+(disk/two).symlink_to(root/"outside")
+try:
+    w["publish"](src,disk,base,four,mounted)
+except RuntimeError as err:
+    assert "Unsafe" in str(err)
+else:
+    raise AssertionError("retained symlink accepted")
+assert (disk/one).exists() and (root/"outside/public/sample").exists()
+(disk/two).unlink()
+(root/"outside").rename(disk/two)
+w["rotate"](disk,base,mounted)
+assert not (disk/one).exists()
+assert all((disk/name/"public/sample").read_text()=="updated" for name in (two,three,four))
+assert orphan.is_dir() and (disk/("."+failed)).is_dir() and (disk/"20260104T120000Z").is_dir()
+print("PASS three accepted versions, failed restore/unmount, symlink and unrelated paths")
 
 # given
 missing = root/"missing-device"
