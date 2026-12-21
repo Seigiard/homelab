@@ -4,8 +4,10 @@
 import errno
 import fcntl
 import grp
+import http.client
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -218,6 +220,21 @@ def check_identity(c, name, previous):
         )
 
 
+def parked(name, previous):
+    return f"{name}-previous-{previous[:12]}"
+
+
+def verify_parked(name, previous):
+    old = inspect_container(previous)
+    require(
+        old["Name"] == "/" + parked(name, previous)
+        and not old["State"]["Running"]
+        and old["HostConfig"]["RestartPolicy"]["Name"] == "no",
+        "Previous container changed",
+    )
+    return old
+
+
 def accept_container(name, saved):
     receipt = STATE / (name + ".id")
     previous = receipt.read_text().strip()
@@ -225,8 +242,155 @@ def accept_container(name, saved):
     check_identity(c, name, previous)
     require(data_binds(c["Mounts"]) == saved["binds"], f"Changed RAID bindings for {name}")
     if previous != c["Id"]:
-        write(receipt, c["Id"] + "\n")
+        old = verify_parked(name, previous)
+        require(data_binds(old["Mounts"]) == saved["binds"], "Previous RAID bindings changed")
+        write(
+            STATE / (name + ".trial"),
+            json.dumps({"invocation": os.environ["INVOCATION_ID"], "old": previous, "new": c["Id"]}),
+        )
     return c["Id"]
+
+
+def trial_result(name, confirm):
+    trial = STATE / (name + ".trial")
+    if not trial.exists():
+        return
+    record = json.loads(trial.read_text())
+    if record["invocation"] != os.environ["INVOCATION_ID"]:
+        return
+    previous, candidate = record["old"], record["new"]
+    receipt = STATE / (name + ".id")
+    if receipt.read_text().strip() != previous:
+        return
+    verify_parked(name, previous)
+    if confirm:
+        deadline = time.monotonic() + 60
+        stable_since = None
+        while time.monotonic() < deadline:
+            current = inspect_container(name)
+            require(current["Id"] == candidate, "Container changed during probation")
+            state = current["State"]
+            require(
+                not state.get("Error") and state["Status"] in ("created", "running"),
+                f"{name} exited during startup",
+            )
+            health = state.get("Health", {}).get("Status")
+            require(health != "unhealthy", f"{name} failed its healthcheck")
+            if state["Running"]:
+                if stable_since is None:
+                    stable_since = time.monotonic()
+                if time.monotonic() - stable_since >= 5 and health in (None, "healthy"):
+                    mounted(DM)
+                    write(receipt, candidate + "\n")
+                    trial.unlink()
+                    run("docker", "rm", previous)
+                    return
+            time.sleep(0.5)
+        raise RuntimeError(f"{name} startup timed out")
+
+    # A failed ExecStartPost skips ExecStop. Never allow two writers on the same data.
+    current = inspect_container(name)
+    require(current["Id"] == candidate, "Refusing to stop a different container")
+    if current["State"]["Running"]:
+        run("docker", "stop", "-t", "60", candidate)
+    run("docker", "rm", candidate)
+    run("docker", "rename", previous, name)
+    trial.unlink()
+    print(f"Restored {name} {previous[:12]} after startup failure", flush=True)
+
+
+class DockerSocket(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(30)
+        self.sock.connect("/var/run/docker.sock")
+
+
+def create_candidate(name, temporary, config_hash, old):
+    # Compose removes its predecessor during recreate. Ask it to resolve a separate,
+    # never-started template, then create the real service with its original project labels.
+    config = temporary["Config"]
+    labels = config["Labels"]
+    labels["com.docker.compose.project"] = name
+    labels["com.docker.compose.config-hash"] = config_hash
+    if config["Hostname"] == temporary["Id"][:12]:
+        config["Hostname"] = ""
+    host = temporary["HostConfig"]
+    networks = temporary["NetworkSettings"]["Networks"]
+    for endpoint in networks.values():
+        if endpoint.get("Aliases"):
+            endpoint["Aliases"] = [
+                alias for alias in endpoint["Aliases"] if alias != temporary["Name"][1:]
+            ]
+    # Image-declared anonymous volumes must follow the service across upgrades.
+    volumes = {m["Destination"] for m in temporary["Mounts"] if m["Type"] == "volume"}
+    for mount in old["Mounts"]:
+        if mount["Type"] == "volume" and mount["Destination"] in volumes:
+            host["Binds"] = (host.get("Binds") or []) + [
+                mount["Name"] + ":" + mount["Destination"] + ("" if mount["RW"] else ":ro")
+            ]
+    payload = {**config, "HostConfig": host, "NetworkingConfig": {"EndpointsConfig": networks}}
+    version = run("docker", "version", "--format", "{{.Server.APIVersion}}")
+    conn = DockerSocket("localhost")
+    try:
+        conn.request(
+            "POST",
+            f"/v{version}/containers/create?name={name}-next-{old['Id'][:12]}",
+            json.dumps(payload),
+            {"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        result = json.loads(response.read())
+        require(response.status == 201, f"Cannot prepare {name}: {result.get('message')}")
+        return result["Id"]
+    finally:
+        conn.close()
+
+
+def switch(name, previous, candidate):
+    try:
+        run("docker", "stop", "-t", "60", previous)
+        run("docker", "rename", previous, parked(name, previous))
+        try:
+            run("docker", "rename", candidate, name)
+        except subprocess.CalledProcessError:
+            run("docker", "rename", previous, name)
+            raise
+    except subprocess.CalledProcessError:
+        if inspect_container(candidate)["Name"] != "/" + name:
+            run("docker", "rm", candidate)
+        raise
+
+
+def wait_for_result(name, previous, candidate):
+    deadline = time.monotonic() + 165
+    while time.monotonic() < deadline:
+        ids = run("docker", "ps", "-aq", "--no-trunc", "--filter", f"name=^/{name}$").split()
+        if not ids:
+            time.sleep(0.5)
+            continue
+        require(ids in ([previous], [candidate]), "Unexpected container during startup")
+        try:
+            current = inspect_container(ids[0])
+        except subprocess.CalledProcessError:
+            if ids == [candidate] and not run("docker", "ps", "-aq", "--filter", f"id={candidate}"):
+                continue
+            raise
+        state = current["State"]
+        if state["Running"] and state.get("Health", {}).get("Status", "healthy") == "healthy":
+            accepted = (STATE / (name + ".id")).read_text().strip()
+            if (
+                accepted == current["Id"]
+                and run("systemctl", "show", unit(name), "-p", "ActiveState", "--value") == "active"
+            ):
+                if accepted == previous:
+                    raise RuntimeError(
+                        f"{name} update failed, previous container {previous[:12]} restored"
+                    )
+                print(f"{name} started under systemd ({accepted[:12]})")
+                return
+        time.sleep(0.5)
+    raise RuntimeError(f"Could not verify {name} after update, inspect {unit(name)}")
 
 
 def check_update_mount(name):
@@ -243,8 +407,16 @@ def update(name, mode, project):
             name in lock.read().splitlines() and mode in ("deploy", "rebuild"), "Unknown RAID service"
         )
         check_update_mount(name)
+        endpoint = run("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+        require(
+            endpoint in ("unix:///var/run/docker.sock", "unix:///run/docker.sock"), "Use local Docker"
+        )
         old = inspect_container(name)
-        require(old["State"]["Running"], f"{name} must be running before update")
+        require(
+            old["State"]["Running"]
+            and old["State"].get("Health", {}).get("Status", "healthy") == "healthy",
+            f"{name} must be running and healthy before update",
+        )
         previous = (STATE / (name + ".id")).read_text().strip()
         require(previous == old["Id"], f"Unexpected current container for {name}")
         check_identity(old, name, previous)
@@ -254,11 +426,7 @@ def update(name, mode, project):
             and labels.get("com.docker.compose.service") == name,
             "Wrong Compose project",
         )
-        compose = [
-            "docker",
-            "compose",
-            "-p",
-            name,
+        compose_files = [
             "-f",
             project / "services" / name / "docker-compose.yml",
             "-f",
@@ -267,17 +435,25 @@ def update(name, mode, project):
             project / ".env",
         ]
 
-        def invoke(*args, capture=False, parent=previous):
-            override = json.dumps({"services": {name: {"restart": "no", "labels": {PARENT: parent}}}})
+        def invoke(*args, capture=False, parent=previous, stage=None):
+            override = {"restart": "no", "labels": {PARENT: parent}}
+            if stage:
+                override["container_name"] = stage
             return subprocess.run(
-                [*compose, *args],
-                input=override,
+                ["docker", "compose", "-p", stage or name, *compose_files, *args],
+                input=json.dumps({"services": {name: override}}),
                 text=True,
                 check=True,
                 stdout=subprocess.PIPE if capture else None,
             ).stdout
 
-        services = json.loads(invoke("config", "--format", "json", capture=True))["services"]
+        resolved = json.loads(invoke("config", "--format", "json", capture=True))
+        services = resolved["services"]
+        require(
+            all(n.get("external") for n in resolved.get("networks", {}).values())
+            and not resolved.get("volumes"),
+            "Review project-scoped networks and volumes",
+        )
         require(set(services) == {name}, "Expected one Compose service")
         spec = services[name]
         require(
@@ -299,10 +475,6 @@ def update(name, mode, project):
             images = run("docker", "image", "ls", "--no-trunc", "--quiet", spec["image"]).split()
             same_config = desired == [name, labels.get("com.docker.compose.config-hash")]
             if same_config and images == [old["Image"]]:
-                require(
-                    old["State"].get("Health", {}).get("Status", "healthy") == "healthy",
-                    "Check service health",
-                )
                 print(f"{name} already current")
                 return
         prepared = []
@@ -319,22 +491,45 @@ def update(name, mode, project):
             json.loads(invoke("config", "--format", "json", capture=True))["services"] == services,
             "Compose configuration changed during preparation",
         )
-        # Only systemd may start the replacement, after the mount and identity checks.
-        invoke("up", "--no-start", "--no-deps", "--force-recreate", *prepared, name)
-        new = inspect_container(name)
-        check_identity(new, name, previous)
-        require(new["Id"] != previous and data_binds(new["Mounts"]) == binds, "Unexpected replacement")
-
-    for _ in range(120):
-        current = inspect_container(name)
-        require(current["Id"] == new["Id"], "Container changed while starting")
-        status = current["State"]
-        if status["Running"] and ("Health" not in status or status["Health"]["Status"] == "healthy"):
-            run("systemctl", "is-active", unit(name))
-            print(f"{name} started under systemd ({current['Id'][:12]})")
-            return
-        time.sleep(0.5)
-    raise RuntimeError(f"Check systemctl status {unit(name)}")
+        stage = f"{name}-stage-{os.urandom(6).hex()}"
+        config_hash = invoke("config", "--hash", name, capture=True).split()[1]
+        invoke("up", "--no-start", "--no-deps", *prepared, name, stage=stage)
+        template = inspect_container(stage)
+        labels = template["Config"]["Labels"]
+        require(
+            labels.get("com.docker.compose.project") == stage
+            and labels.get("com.docker.compose.service") == name
+            and template["State"]["Status"] == "created",
+            "Unexpected staging container",
+        )
+        try:
+            require(
+                template["Config"]["Labels"].get(PARENT) == previous
+                and template["HostConfig"]["RestartPolicy"]["Name"] == "no"
+                and data_binds(template["Mounts"]) == binds,
+                "Unexpected Compose template",
+            )
+            candidate = create_candidate(name, template, config_hash, old)
+        finally:
+            run("docker", "rm", "-v", template["Id"])
+        try:
+            new = inspect_container(candidate)
+            require(
+                new["Name"] == f"/{name}-next-{previous[:12]}"
+                and new["Image"] == template["Image"]
+                and new["State"]["Status"] == "created"
+                and new["HostConfig"]["RestartPolicy"]["Name"] == "no"
+                and new["Config"]["Labels"].get(PARENT) == previous
+                and data_binds(new["Mounts"]) == binds,
+                "Unexpected replacement",
+            )
+            check_update_mount(name)
+            require(inspect_container(name)["Id"] == previous, "Previous container changed")
+        except Exception:
+            run("docker", "rm", candidate)
+            raise
+        switch(name, previous, candidate)
+    wait_for_result(name, previous, candidate)
 
 
 def inventory(allow_created=False):
@@ -493,8 +688,11 @@ def rollback(state):
     current = inventory(allow_created=True)
     for name, item in saved.items():
         if current[name]["id"] != item["id"]:
-            item["id"] = accept_container(name, item)
-            require(current[name]["id"] == item["id"], "Concurrent replacement")
+            item["id"] = (STATE / (name + ".id")).read_text().strip()
+            require(
+                current[name]["id"] == item["id"] and current[name]["binds"] == item["binds"],
+                "Untracked replacement or pending update",
+            )
     if DM.exists():
         check_table(disk)
         require(
@@ -536,6 +734,10 @@ def main():
         update(args[1], args[2], Path(args[3]).resolve())
         return
     require(os.geteuid() == 0, "root required")
+    if len(args) == 2 and args[0] in ("confirm", "recover", "stop"):
+        require(args[1] in MANAGED.read_text().splitlines(), "Unknown RAID consumer")
+        execute(args[0], args)
+        return
     if len(args) == 2 and args[0] == "check":
         with MANAGED.open() as lock:
             fcntl.flock(lock, fcntl.LOCK_SH)
@@ -577,7 +779,11 @@ def execute(action, args):
         FS_UUID = "11111111-2222-3333-4444-555555555555"
         SERIALS = {"TESTONE", "TESTTWO"}
         EXPECTED = {"reader"}
-    if action == "install":
+    if action == "stop":
+        run("docker", "stop", "-t", "60", (STATE / (args[1] + ".id")).read_text().strip())
+    elif action in ("confirm", "recover"):
+        trial_result(args[1], action == "confirm")
+    elif action == "install":
         install(lab)
     elif action == "rollback":
         rollback(state)

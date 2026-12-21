@@ -88,3 +88,34 @@ grep -F 'Review RAID bindings' bind.log
 [[ ! -e /mnt/data/unexpected ]]
 [[ $(container_id) == "$rebuilt" ]]
 [[ $(docker exec reader cat /data/after) == after ]]
+
+# given
+docker exec reader sh -c 'echo original >/tmp/rollback-marker'
+for failure in missing exit unhealthy timeout; do
+    sed 's|alpine:3.23|busybox:latest|' valid.yml >"$compose"
+    command=deploy
+    case "$failure" in
+        missing) sed -i 's|^    command:.*|    command: ["/missing-program"]|' "$compose" ;;
+        exit) sed -i 's|^    command:.*|    command: ["sh", "-c", "sleep 1; exit 42"]|' "$compose" ;;
+        timeout)
+            sed -i 's|^      test:.*|      test: ["CMD", "false"]|;s/retries: 5/retries: 120/' "$compose"
+            ;;
+        unhealthy)
+            sed -i 's|^      test:.*|      test: ["CMD", "false"]|;s/retries: 5/retries: 2/' "$compose"
+            command=rebuild
+            ;;
+    esac
+
+    # when
+    if bash "scripts/docker/$command.sh" reader >"$failure.log" 2>&1; then exit 1; fi
+
+    # then
+    grep -F "previous container ${rebuilt:0:12} restored" "$failure.log"
+    [[ $(container_id) == "$rebuilt" ]]
+    [[ $(docker inspect -f '{{.State.Health.Status}}' reader) == healthy ]]
+    [[ $(docker exec reader cat /tmp/rollback-marker) == original ]]
+    [[ $(docker exec reader cat /data/after) == after ]]
+    [[ $(docker ps -a --filter 'name=^/reader' --format '{{.Names}}') == reader ]]
+    systemctl is-active --quiet homelab-data@reader.service
+done
+journalctl -u homelab-data@reader -o cat | grep -F 'reader startup timed out'

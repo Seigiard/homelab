@@ -53,7 +53,9 @@ Before deploying all services, complete [rclone setup](#1-configure-rclone) for 
 After first deployment, containers auto-start on reboot (`restart: unless-stopped`).
 With the optional [RAID snapshot setup](docs/raid-snapshots.md), systemd starts
 data containers after the mount check. Use the same deploy and rebuild scripts
-for running services. Direct Compose commands bypass this protection. To stop
+for running services. If startup or the initial health check fails, systemd restores
+the previous container and the update reports failure. This does not undo changes
+to shared files or databases. Direct Compose commands bypass this protection. To stop
 a managed service, use `sudo systemctl disable --now homelab-data@NAME.service`.
 Use `enable --now` to bring it back.
 
