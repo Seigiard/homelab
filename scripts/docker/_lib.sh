@@ -163,12 +163,14 @@ ensure_service_dirs() {
     done
 }
 
-# Recreating a managed container would restore Compose's automatic startup
-# before the array is mounted and invalidate the saved rollback inventory.
+is_raid_consumer() {
+    [[ -r /var/lib/homelab-raid/managed ]] && grep -Fxq -- "$1" /var/lib/homelab-raid/managed
+}
+
 check_raid_maintenance() {
     local service="$1"
     [[ -d /var/lib/homelab-raid ]] || return 0
-    if [[ "$service" == glances ]] || grep -Eq '(^|[^[:alnum:]_])DATA_PATH([^[:alnum:]_]|$)|/mnt/data' "$SERVICES_DIR/$service/docker-compose.yml"; then
+    if is_raid_consumer "$service" || [[ "$service" == glances ]] || grep -Eq '(^|[^[:alnum:]_])DATA_PATH([^[:alnum:]_]|$)|/mnt/data' "$SERVICES_DIR/$service/docker-compose.yml"; then
         log_error "RAID pilot active. Manage $service via homelab-data@$service.service until rollback."
         return 1
     fi
@@ -201,6 +203,10 @@ check_data_mount() {
 
 do_deploy() {
     local service="$1"
+    if is_raid_consumer "$service"; then
+        python3 /var/lib/homelab-raid/raid.py update "$service" deploy "$PROJECT_DIR"
+        return $?
+    fi
     check_raid_maintenance "$service" || return 1
     validate_service "$service" || return 1
     check_data_mount "$SERVICES_DIR/$service/docker-compose.yml" || return 1
@@ -271,6 +277,10 @@ do_purge() {
 
 do_rebuild() {
     local service="$1"
+    if is_raid_consumer "$service"; then
+        python3 /var/lib/homelab-raid/raid.py update "$service" rebuild "$PROJECT_DIR"
+        return $?
+    fi
     check_raid_maintenance "$service" || return 1
     validate_service "$service" || return 1
     check_data_mount "$SERVICES_DIR/$service/docker-compose.yml" || return 1

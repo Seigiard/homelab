@@ -1,7 +1,9 @@
 #!/usr/bin/python3
 """Switch the homelab ext4 mount to a snapshot origin or restore direct access."""
 
+import errno
 import fcntl
+import grp
 import json
 import os
 import subprocess
@@ -11,6 +13,8 @@ import time
 from pathlib import Path
 
 STATE = Path("/var/lib/homelab-raid")
+MANAGED = STATE / "managed"
+PARENT = "xyz.1218217.homelab.raid-parent"
 FSTAB = Path("/etc/fstab")
 UNITS = Path("/etc/systemd/system")
 NAME = "homelab-data"
@@ -59,7 +63,11 @@ def write(dest, content):
         os.fchmod(tmp.fileno(), dest.stat().st_mode & 0o777 if dest.exists() else 0o644)
         os.fsync(tmp.fileno())
     os.replace(tmp.name, dest)
-    os.sync()
+    parent = os.open(dest.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
 
 
 def devno(device):
@@ -110,23 +118,33 @@ def unused(device):
     require(not any((Path("/sys/dev/block") / key / "holders").iterdir()), "Device has holders")
     for info in Path("/proc").glob("[0-9]*/mountinfo"):
         try:
+            try:
+                mounts = info.read_bytes()
+            except OSError as error:
+                if error.errno != errno.EINVAL:
+                    raise
+                # A task can lose its mount namespace during exit before /proc/PID disappears.
+                # If it still has a namespace, require a successful second read.
+                os.readlink(info.parent / "ns/mnt")
+                mounts = info.read_bytes()
             require(
-                all(
-                    line.split()[2] != key
-                    for line in info.read_bytes().decode(errors="replace").splitlines()
-                ),
+                all(line.split()[2] != key.encode() for line in mounts.splitlines()),
                 f"{device} still mounted in {info}",
             )
         except (FileNotFoundError, ProcessLookupError):
             continue
 
 
-def mounted(device):
+def check_mountpoint(device):
     require(
         run("findmnt", "-rnM", "/mnt/data", "-o", "MAJ:MIN,FSTYPE,FSROOT") == f"{devno(device)} ext4 /",
         "Wrong /mnt/data mount",
     )
     require("rw" in run("findmnt", "-rnM", "/mnt/data", "-o", "OPTIONS").split(","), "Read-only RAID")
+
+
+def mounted(device):
+    check_mountpoint(device)
     check_fs(device)
 
 
@@ -164,25 +182,181 @@ def origin_down():
         run("dmsetup", "remove", NAME)
 
 
-def inventory():
+def data_binds(items):
+    result = []
+    for item in items:
+        if item.get("Type", item.get("type")) != "bind":
+            continue
+        src = Path(item.get("Source", item.get("source"))).resolve()
+        if src in (Path("/"), Path("/mnt")) or src.is_relative_to("/mnt/data"):
+            result.append(
+                [
+                    str(src),
+                    item.get("Destination", item.get("target")),
+                    item.get("RW", not item.get("read_only", False)),
+                ]
+            )
+    return sorted(result)
+
+
+def inspect_container(name):
+    return json.loads(run("docker", "container", "inspect", name))[0]
+
+
+def check_identity(c, name, previous):
+    labels = c["Config"]["Labels"] or {}
+    require(
+        c["Name"] == "/" + name and c["HostConfig"]["RestartPolicy"]["Name"] == "no",
+        f"Wrong name or restart policy for {name}",
+    )
+    if c["Id"] != previous:
+        require(
+            labels.get(PARENT) == previous
+            and labels.get("com.docker.compose.project") == name
+            and labels.get("com.docker.compose.service") == name,
+            f"Untracked replacement of {name}",
+        )
+
+
+def accept_container(name, saved):
+    receipt = STATE / (name + ".id")
+    previous = receipt.read_text().strip()
+    c = inspect_container(name)
+    check_identity(c, name, previous)
+    require(data_binds(c["Mounts"]) == saved["binds"], f"Changed RAID bindings for {name}")
+    if previous != c["Id"]:
+        write(receipt, c["Id"] + "\n")
+    return c["Id"]
+
+
+def check_update_mount(name):
+    check_mountpoint(DM)
+    for service in (MOUNT, ORIGIN, unit(name)):
+        run("systemctl", "is-active", service)
+    run("systemctl", "is-enabled", unit(name))
+
+
+def update(name, mode, project):
+    with MANAGED.open() as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        require(
+            name in lock.read().splitlines() and mode in ("deploy", "rebuild"), "Unknown RAID service"
+        )
+        check_update_mount(name)
+        old = inspect_container(name)
+        require(old["State"]["Running"], f"{name} must be running before update")
+        previous = (STATE / (name + ".id")).read_text().strip()
+        require(previous == old["Id"], f"Unexpected current container for {name}")
+        check_identity(old, name, previous)
+        labels = old["Config"]["Labels"] or {}
+        require(
+            labels.get("com.docker.compose.project") == name
+            and labels.get("com.docker.compose.service") == name,
+            "Wrong Compose project",
+        )
+        compose = [
+            "docker",
+            "compose",
+            "-p",
+            name,
+            "-f",
+            project / "services" / name / "docker-compose.yml",
+            "-f",
+            "-",
+            "--env-file",
+            project / ".env",
+        ]
+
+        def invoke(*args, capture=False, parent=previous):
+            override = json.dumps({"services": {name: {"restart": "no", "labels": {PARENT: parent}}}})
+            return subprocess.run(
+                [*compose, *args],
+                input=override,
+                text=True,
+                check=True,
+                stdout=subprocess.PIPE if capture else None,
+            ).stdout
+
+        services = json.loads(invoke("config", "--format", "json", capture=True))["services"]
+        require(set(services) == {name}, "Expected one Compose service")
+        spec = services[name]
+        require(
+            spec.get("container_name") == name
+            and spec.get("restart") == "no"
+            and "restart_policy" not in spec.get("deploy", {}),
+            "Review container startup settings",
+        )
+        binds = data_binds(old["Mounts"])
+        require(binds and data_binds(spec.get("volumes", [])) == binds, "Review RAID bindings")
+        # Compare with the label used for the last creation, before advancing the chain.
+        if (
+            mode == "deploy"
+            and PARENT in labels
+            and spec.get("image")
+            and spec.get("pull_policy") != "always"
+        ):
+            desired = invoke("config", "--hash", name, capture=True, parent=labels[PARENT]).split()
+            images = run("docker", "image", "ls", "--no-trunc", "--quiet", spec["image"]).split()
+            same_config = desired == [name, labels.get("com.docker.compose.config-hash")]
+            if same_config and images == [old["Image"]]:
+                require(
+                    old["State"].get("Health", {}).get("Status", "healthy") == "healthy",
+                    "Check service health",
+                )
+                print(f"{name} already current")
+                return
+        prepared = []
+        if mode == "rebuild":
+            invoke("pull", "--ignore-buildable")
+            invoke("build", "--pull")
+            # A second pull could resolve a moved tag after preparation.
+            prepared = ["--pull", "never", "--no-build"]
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(os.path.samestat(os.fstat(lock.fileno()), MANAGED.stat()), "RAID installation changed")
+        check_update_mount(name)
+        require(inspect_container(name)["Id"] == previous, "Container changed during preparation")
+        require(
+            json.loads(invoke("config", "--format", "json", capture=True))["services"] == services,
+            "Compose configuration changed during preparation",
+        )
+        # Only systemd may start the replacement, after the mount and identity checks.
+        invoke("up", "--no-start", "--no-deps", "--force-recreate", *prepared, name)
+        new = inspect_container(name)
+        check_identity(new, name, previous)
+        require(new["Id"] != previous and data_binds(new["Mounts"]) == binds, "Unexpected replacement")
+
+    for _ in range(120):
+        current = inspect_container(name)
+        require(current["Id"] == new["Id"], "Container changed while starting")
+        status = current["State"]
+        if status["Running"] and ("Health" not in status or status["Health"]["Status"] == "healthy"):
+            run("systemctl", "is-active", unit(name))
+            print(f"{name} started under systemd ({current['Id'][:12]})")
+            return
+        time.sleep(0.5)
+    raise RuntimeError(f"Check systemctl status {unit(name)}")
+
+
+def inventory(allow_created=False):
     ids = run("docker", "ps", "-aq").split()
     require(ids, "No containers found")
     result = {}
     for c in json.loads(run("docker", "inspect", *ids)):
-        if not any(
-            Path(m["Source"]).resolve() in (Path("/"), Path("/mnt"))
-            or Path(m["Source"]).resolve().is_relative_to("/mnt/data")
-            for m in c["Mounts"]
-            if m.get("Source")
-        ):
+        binds = data_binds(c["Mounts"])
+        if not binds:
             continue
         name = c["Name"].lstrip("/")
         require(
-            name in EXPECTED and c["State"]["Status"] in ("running", "exited"),
+            name in EXPECTED
+            and (
+                c["State"]["Status"] in ("running", "exited")
+                or (allow_created and c["State"]["Status"] == "created")
+            ),
             f"Review container {name}",
         )
         result[name] = {
             "id": c["Id"],
+            "binds": binds,
             "running": c["State"]["Running"],
             "policy": c["HostConfig"]["RestartPolicy"]["Name"],
         }
@@ -265,6 +439,13 @@ def install(lab):
     write(HELPER, Path(__file__).read_text())
     write(STATE / "fstab", original)
     write(STATE / "state.json", json.dumps({"lab": lab, "containers": containers, "files": files}))
+    for private in ("fstab", "state.json"):
+        (STATE / private).chmod(0o600)
+    write(MANAGED, "\n".join(sorted(containers)) + "\n")
+    for name, item in containers.items():
+        write(STATE / (name + ".id"), item["id"] + "\n")
+    os.chown(STATE, 0, grp.getgrnam("docker").gr_gid)
+    STATE.chmod(0o710)
     print("Recovery files saved in", STATE, flush=True)
     for c in containers.values():
         run("docker", "update", "--restart=no", c["id"])
@@ -309,8 +490,11 @@ def rollback(state):
             f"Unit changed: {name}",
         )
     saved = state["containers"]
-    current = inventory()
-    require(all(current[n]["id"] == c["id"] for n, c in saved.items()), "Container replaced")
+    current = inventory(allow_created=True)
+    for name, item in saved.items():
+        if current[name]["id"] != item["id"]:
+            item["id"] = accept_container(name, item)
+            require(current[name]["id"] == item["id"], "Concurrent replacement")
     if DM.exists():
         check_table(disk)
         require(
@@ -342,12 +526,21 @@ def rollback(state):
         if c["running"]:
             run("docker", "start", c["id"])
     require(inventory() == saved, "Review restored Docker state")
+    STATE.chmod(0o700)
     STATE.rename(STATE.with_name("homelab-raid.saved-" + str(time.time_ns())))
 
 
 def main():
     args = sys.argv[1:]
+    if len(args) == 4 and args[0] == "update":
+        update(args[1], args[2], Path(args[3]).resolve())
+        return
     require(os.geteuid() == 0, "root required")
+    if len(args) == 2 and args[0] == "check":
+        with MANAGED.open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            execute("check", args)
+        return
     require(
         args
         in (
@@ -364,7 +557,12 @@ def main():
     if action in ("install", "rollback"):
         with Path("/run/homelab-raid.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            execute(action, args)
+            if action == "rollback":
+                with MANAGED.open() as gate:
+                    fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    execute(action, args)
+            else:
+                execute(action, args)
     else:
         execute(action, args)
 
@@ -390,6 +588,9 @@ def execute(action, args):
     else:
         check_table(array())
         mounted(DM)
+        if len(args) == 2:
+            require(args[1] in state["containers"], "Unknown RAID consumer")
+            accept_container(args[1], state["containers"][args[1]])
 
 
 if __name__ == "__main__":
