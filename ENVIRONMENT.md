@@ -327,6 +327,29 @@ docker exec -e RESTIC_PASSWORD -e RESTIC_REPOSITORY backrest restic snapshots --
 и обслуживания репозитория. При заполненной квоте `--no-lock` позволяет
 читать снимки без создания файла блокировки.
 
+### Оповещения Backrest
+
+[Проверка](scripts/backrest-alerts.py) запускается из crontab пользователя `seigiard` на сервере.
+Установка и обновление — `install -m 700 scripts/backrest-alerts.py ~/.local/bin/homelab-backrest-alerts`.
+Для отключения удалить только эту строку из crontab:
+
+```cron
+*/5 * * * * /home/seigiard/.local/bin/homelab-backrest-alerts --run
+```
+
+- Каждые пять минут проверяется контейнер и читается `appdata/backrest/data/oplog.sqlite` в режиме
+  `mode=ro`. Ошибки, отмены и предупреждения за последние сутки отправляются через локальный
+  webhook Home Assistant `homelab-container-drift` на Nothing Phone. При недоступности webhook
+  следующая проверка повторит отправку. Постоянные проблемы напоминают о себе раз в сутки.
+- С 05:00 до полуночи по Братиславе проверяются успешные операции с ID снимка с 03:00
+  для всех четырёх планов. При переименовании планов обновить `PLANS`. После обновления Backrest
+  проверить схему журнала и коды [OperationStatus](https://github.com/garethgeorge/backrest/blob/528cd166e7529e32f0d82f5c1882160c52d2a082/proto/v1/operations.proto).
+- Раз в час проверяется `docker exec backrest rclone about dropbox: --json`.
+  Порог — менее 2 ГиБ свободного места. Ошибки запроса тоже вызывают оповещение.
+  FTP StorageBox не поддерживает `about`. Состояние хранится в `~/.local/state/homelab-backrest-alerts/`.
+- Для проверки без отправки использовать `~/.local/bin/homelab-backrest-alerts --check`,
+  для тестового сообщения — `--test-notification`. Журнал — `journalctl -t homelab-backrest-alerts`.
+
 ### Сетевые шары (Samba)
 
 | Путь                | Samba-домен        | Web-домен            | Доступ |
