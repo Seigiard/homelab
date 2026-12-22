@@ -345,7 +345,7 @@ Create two daily plans per repository. Use server local time.
 Keep 7 daily and 4 weekly snapshots per plan, plus 2 monthly on Dropbox
 and 6 monthly on StorageBox. Apply the separate exclusions in
 `ENVIRONMENT.md` before the first backup. Verify a snapshot for each plan.
-Only these three Obsidian vaults are covered under `/mnt/data/users`.
+Backrest covers only these three Obsidian vaults under `/mnt/data/users`.
 
 Backrest uses [restic](https://restic.net/) for encrypted, deduplicated backups.
 The plan config (repos, excludes, retention) lives in
@@ -366,6 +366,25 @@ Two rules worth remembering:
   Ollama model weights landed in the monthly bucket, where it would have sat for
   six months. Check the size column: `restic snapshots --no-lock --compact`
   should stay roughly level within each plan. Investigate sudden increases.
+
+## Weekly RAID backup
+
+On the home server, `homelab-cold.timer` runs on Wednesdays at 01:00 Europe/Bratislava.
+The [backup job](scripts/cold-weekly.py) copies the live RAID tree to the dedicated
+Seagate disk. Unchanged files share storage across the three latest accepted versions.
+The job verifies new files each week and runs a full checksum comparison every three
+calendar months. Check `systemctl list-timers homelab-cold.timer` and
+`journalctl -u homelab-cold.service` for the schedule and results.
+The [operating notes](PLAN.md#еженедельная-копия) cover the required disk and state files.
+
+## Weekly Docker maintenance
+
+On Sundays at 06:00 Europe/Bratislava, the server user's cron job runs
+[Docker maintenance](scripts/docker/weekly-maintenance.sh) with `--clean`.
+It prunes dangling images created over seven days ago and unused build cache older
+than fourteen days. It leaves containers, volumes and networks intact.
+Run `~/.local/bin/homelab-docker-maintenance --check` for a read-only inventory.
+See [installation and logging](ENVIRONMENT.md#еженедельная-очистка-docker).
 
 ## SSL Setup (HTTPS for Local Access)
 

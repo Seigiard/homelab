@@ -12,7 +12,7 @@
 | RAM       | 32 GB DDR4 (≈30 GiB доступно)                                |
 | NVMe      | Kingston SEDC2000BM8240G 240 GB (система; перенесён с HP)    |
 | HDD данные | 2× Seagate ST6000VN006 6 TB — зеркало RAID1 (`/dev/md0`) → `/mnt/data`, 5.4 TiB |
-| HDD бэкап  | Seagate ST8000VN002 8 TB (`sdd`) — холодный бэкап, монтируется вручную раз в неделю |
+| HDD бэкап  | Seagate ST8000VN002 8 TB (`sdd`) — диск резервных копий RAID, ext4 `raid-cold` |
 | GPU       | AMD Radeon Vega 8 (iGPU Ryzen 5825U), драйвер `amdgpu` (in-kernel) |
 | Сеть      | 2× 2.5GbE onboard: `eno1` (активный) + `enp2s0` (резерв)     |
 | Отсеки    | 4× hot-swap bay (3.5"/2.5")                                 |
@@ -120,7 +120,7 @@ sudo upsc eaton@localhost battery.charge
 | Устройство | Диск                        | Роль |
 | ---------- | --------------------------- | ---- |
 | `sda`+`sdb` | 2× Seagate ST6000VN006 6 TB | RAID1 `md0` → `/mnt/data` |
-| `sdd`      | Seagate ST8000VN002 8 TB    | Холодный бэкап, обычно не смонтирован |
+| `sdd`      | Seagate ST8000VN002 8 TB    | Раздел `raid-cold` для копий RAID, обычно не смонтирован |
 | `sdc`      | Samsung SP2004C 186 GB      | **Временный**, с него стягивали старые данные. `sdc1` не смонтирован, диск ничем не занят — вынуть |
 | `nvme0n1`  | Kingston SEDC2000BM8240G 240 GB | Система + appdata |
 
@@ -135,6 +135,28 @@ sudo upsc eaton@localhost battery.charge
 - `bootstrap.sh` создаёт `/etc/systemd/journald.conf.d/90-homelab.conf` с `SystemMaxUse=1G` и перезапускает `systemd-journald`. Проверка: `journalctl --disk-usage`.
 - После обработки всех сервисов `scripts/docker/rebuild.sh` запускает `docker image prune -f`. Удаляются только dangling images; образы остановленных сервисов остаются.
 - Home Assistant шлёт push при заполнении SSD `/` выше 85% или RAID1 `/mnt/data` выше 90% в течение 10 минут. Те же rootfs-сенсоры показаны в группе «Место» вида «Сервер»; `snap_*` не используются, так как loop mounts всегда заполнены на 100%.
+
+### Еженедельная очистка Docker
+
+На сервере в crontab пользователя `seigiard` установлено задание на воскресенье, 06:00 (Europe/Bratislava).
+
+```cron
+0 6 * * 0 /home/seigiard/.local/bin/homelab-docker-maintenance --clean
+```
+
+Скрипт установлен отдельно от дерева сервера. Для обновления на сервере выполнить
+`install -m 700 scripts/docker/weekly-maintenance.sh ~/.local/bin/homelab-docker-maintenance`
+после доставки исходника. При запуске без аргументов скрипт только проверяет место.
+Режим `--test-notification` также отправляет тестовое сообщение через webhook
+`homelab-container-drift` в Home Assistant.
+
+Режим `--clean` запускает `docker image prune -f --filter until=168h`
+для образов без тегов и ссылок из контейнеров. Возраст считается от даты
+создания образа. Затем `docker builder prune -af --filter until=336h`
+очищает неиспользуемый кэш сборки. Тома, контейнеры и сети задание не удаляет.
+Сводка и ошибки уходят в Home Assistant. Подробности доступны через
+`journalctl -t homelab-docker-maintenance`. Для отключения удалить только эту
+строку через `crontab -e`. Отдельная очистка после пересборки сохраняется.
 
 ### RAID1 (`/dev/md0`)
 
@@ -154,6 +176,17 @@ sudo mdadm --detail /dev/md0
 Первичная синхронизация после создания — ~8.5 часа (186 МБ/с), массив при этом уже пригоден к работе.
 
 **Замена сбойного диска:** `sudo mdadm --manage /dev/md0 --fail /dev/sdX --remove /dev/sdX`, физически заменить, затем `sudo mdadm --manage /dev/md0 --add /dev/sdY` и следить за `resync` в `/proc/mdstat`. Зеркало ≠ бэкап: удаление файла удаляет его с обоих дисков, поэтому холодная копия на `sdd` нужна отдельно.
+
+**Диск резервных копий RAID.** 2026-12-20 на Seagate `WPV3L1K8` создан один раздел GPT, ext4 `raid-cold`, UUID `740f1f9d-0bff-4540-9a64-14d27bc85e07`. Путь к разделу — `/dev/disk/by-id/ata-ST8000VN002-2ZM188_WPV3L1K8-part1`. При повторном запуске копирования диск не форматировать.
+
+Первая версия `20261221T203644Z` принята 21 декабря 2026 года. Восстановлены четыре образца.
+Два пути отложены до следующей версии. Успешный результат в журнале `homelab-cold-restore-first`.
+Старые одноразовые службы инициализации и копирования не запускать повторно.
+[Еженедельная копия](PLAN.md#еженедельная-копия) включена по средам в 01:00 Europe/Bratislava.
+Состояние — `systemctl list-timers homelab-cold.timer`, журнал — `journalctl -u homelab-cold.service`.
+Служба монтирует диск в отдельном пространстве. На хосте `lsblk` может не показывать это монтирование.
+Каждые три календарных месяца тот же таймер выполняет полную сверку.
+Служба хранит три последние принятые версии. Ротация выполняется после успешного размонтирования.
 
 **Архив до перехода на RAID** хранится в `/mnt/data/backups/archive-20260818/data`. 22 декабря 2026 года архив перенесён с SSD из `/mnt/data-tmp.DELETE-20260818`. Проверены контрольные суммы и метаданные 4 054 файлов, 279 каталогов и одной символьной ссылки. Родительский каталог имеет режим `0700`. Архив входит в область еженедельной холодной копии.
 
