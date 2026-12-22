@@ -168,7 +168,7 @@ Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON.
 <important if="you are working with /mnt/data, the RAID array, DATA_PATH, or deleting old data directories">
 
 - **`/mnt/data` = RAID1 `/dev/md0`** (2× 6 ТБ, ext4, UUID в fstab). Норма: `cat /proc/mdstat` → `[2/2] [UU]`.
-- **`/mnt/data-tmp.DELETE-20260818` хранить, пока нет холодной копии на диске `sdd`** — из `/mnt/data/users` в restic идут только три базы Obsidian (планы `Vaults-*`).
+- Архив до переезда на зеркало хранится на RAID в `/mnt/data/backups/archive-20260818/data`. Из `/mnt/data/users` в restic идут только три базы Obsidian (планы `Vaults-*`).
 - При незамонтированном массиве деплой сервисов с данными прерывается (`check_data_mount` в `scripts/docker/_lib.sh`), каталог под точкой монтирования защищён `chattr +i`.
 - Подробности — `ENVIRONMENT.md` → «RAID1».
 </important>
