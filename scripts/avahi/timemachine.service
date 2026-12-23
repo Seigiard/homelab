@@ -7,7 +7,7 @@
   anything first. Installed to /etc/avahi/services/ by
   scripts/setup/04-setup-avahi.sh (Avahi runs on the host, not in Docker).
 
-  adVN= must equal a share name in services/samba/timemachine.conf.
+  adVN= must equal a share name in services/samba/smb.conf.
   adVF=0x82 marks a share reachable over SMB; sys=adVF=0x100 marks the
   server as a Time Machine target.
 -->

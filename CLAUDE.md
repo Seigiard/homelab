@@ -82,7 +82,7 @@ dotfiles/               # Симлинкуются в ~ при установк�
 3. Закоммитить в `main` и выкатить с ноутбука: `./scripts/local/ship.sh myservice`.
 
 - Homepage с Docker socket требует `user: root`.
-- **Образ объявляет `VOLUME` → биндить корень тома.** Иначе docker создаёт анонимный том и при каждом пересоздании контейнера бросает предыдущий. Пример починки: `opml-generator` (`/audiobooks` → `appdata/opml-generator/shelves`). Исключение — `samba` (`dperson/samba` объявляет `/etc`, `/var/lib/samba`, `/var/cache/samba`, `/run/samba`): эти пути биндить нельзя, состояние пересобирается из флагов `-u` при старте. Чистка: `docker volume prune -f`.
+- **Образ объявляет `VOLUME` → биндить корень тома.** Иначе docker создаёт анонимный том и при каждом пересоздании контейнера бросает предыдущий. Пример починки: `opml-generator` (`/audiobooks` → `appdata/opml-generator/shelves`). Чистка: `docker volume prune -f`.
 </important>
 
 <important if="you are choosing or changing the auth middleware of a service">
@@ -95,8 +95,8 @@ dotfiles/               # Симлинкуются в ~ при установк�
 
 <important if="you are working on Time Machine, the Samba shares, or Avahi service announcements">
 
-- Time Machine живёт в контейнере `samba`: шары — `services/samba/timemachine.conf` (подключён через `-I`, потому что `-s` у `dperson/samba` не принимает опции шары), mDNS-анонс — `scripts/avahi/timemachine.service`, ставится хостовым шагом `04-setup-avahi.sh` (нужен sudo с паролем — запускает пользователь).
-- Имя шары в `timemachine.conf` и `adVN=` в avahi-файле должны совпадать. Квота `fruit:time machine max size` только per-share: в `[global]` она подменит свободное место у всех шар.
+- Все шары контейнера `samba` (`dockurr/samba`), включая Time Machine, описаны в `services/samba/smb.conf`. Пользователей при старте создаёт `services/samba/entrypoint.sh` из `SAMBA_*` в `.env`; пароль с `:` роняет контейнер на старте. mDNS-анонс — `scripts/avahi/timemachine.service`, ставится хостовым шагом `04-setup-avahi.sh` (нужен sudo с паролем — запускает пользователь).
+- Имя шары Time Machine в `smb.conf` и `adVN=` в avahi-файле должны совпадать. Квота `fruit:time machine max size` и `fruit:time machine = yes` только per-share: в `[global]` квота подменит свободное место у всех шар.
 - Подробности и проверка — `ENVIRONMENT.md` → «Time Machine (SMB)».
 </important>
 
