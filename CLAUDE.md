@@ -27,7 +27,7 @@ dotfiles/               # Симлинкуются в ~ при установк�
 
 ## Архитектура
 
-- **Локальная сеть:** `*.home.local` (HTTP, mDNS через Avahi)
+- **Локальная сеть:** `home.local` — mDNS через Avahi; `*.home.local` (HTTP) — wildcard в AdGuard, резолвится только у его клиентов (сервер, устройства с Tailscale)
 - **Внешний доступ:** `*.1218217.xyz` (HTTPS через Cloudflare Tunnel + Let's Encrypt)
 - **Reverse Proxy:** Traefik v3, auto-discovery через Docker labels, общая сеть `traefik-net`
 - **Dashboard:** Homepage с Docker auto-discovery

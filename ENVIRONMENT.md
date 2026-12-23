@@ -121,7 +121,7 @@ sudo upsc eaton@localhost battery.charge
 | ---------- | --------------------------- | ---- |
 | `sda`+`sdb` | 2× Seagate ST6000VN006 6 TB | RAID1 `md0` → `/mnt/data` |
 | `sdd`      | Seagate ST8000VN002 8 TB    | Раздел `raid-cold` для копий RAID, обычно не смонтирован |
-| `sdc`      | Samsung SP2004C 186 GB      | **Временный**, с него стягивали старые данные. `sdc1` не смонтирован, диск ничем не занят — вынуть |
+| `sdc`      | Samsung SP2004C 186 GB      | **Временный**, с него стягивали старые данные. `sdc1` (FAT32) не смонтирован, диск ничем не занят — вынуть. Папка `Yulia` (66 ГБ) скопирована в `users/yuliia` 2026-12-23, сверена по именам и размерам |
 | `nvme0n1`  | Kingston SEDC2000BM8240G 240 GB | Система + appdata |
 
 Инвентаризация: `lsblk -d -o NAME,SIZE,MODEL,SERIAL,ROTA,TRAN` (`ROTA=1` — HDD, `0` — SSD/NVMe).
@@ -352,15 +352,19 @@ docker exec -e RESTIC_PASSWORD -e RESTIC_REPOSITORY backrest restic snapshots --
 
 ### Сетевые шары (Samba)
 
-| Путь                | Samba-домен        | Web-домен            | Доступ |
-| ------------------- | ------------------ | -------------------- | ------ |
-| public/             | files.home.local   | files.home.local     | guest  |
-| users/andrew/       | a.files.home.local | files.home.local     | auth   |
-| users/andrew/photos |                    | a.photos.home.local  | auth   |
-| users/yuliia/       | y.files.home.local | files.home.local     | auth   |
-| users/yuliia/photos |                    | y.photos.home.local  | auth   |
+| Путь                | Адрес Samba                | Web-домен            | Доступ |
+| ------------------- | -------------------------- | -------------------- | ------ |
+| public/             | `smb://home.local/public`  | files.home.local     | guest  |
+| users/andrew/       | `smb://andrew@home.local/andrew` | files.home.local | auth |
+| users/andrew/photos |                            | a.photos.home.local  | auth   |
+| users/yuliia/       | `smb://yuliia@home.local/yuliia` | files.home.local | auth |
+| users/yuliia/photos |                            | y.photos.home.local  | auth   |
 | backups/timemachine/andrew | home.local → `TimeMachine-andrew` |  | auth, Time Machine |
 | backups/timemachine/yuliia | home.local → `TimeMachine-yuliia` |  | auth, Time Machine |
+
+- **Адрес Samba — `home.local` или `192.168.1.41`.** Имя `home.local` объявляет Avahi, его видит любое устройство в LAN. Имена `*.home.local` (в том числе Web-домены в таблице) отдаёт только AdGuard — см. «Доменная модель».
+- **Логин в адресе обязателен: `smb://yuliia@home.local/yuliia`.** Пока на Mac смонтирована `public` под гостем, он открывает и остальные шары сервера гостем и пароль не спрашивает. Личная шара отвечает гостю отказом, а Finder показывает «There was a problem connecting to the server». В `docker logs samba` это строка `guest user (from session setup) not permitted to access this share`. Лечение на Mac: `diskutil unmount force /Volumes/public`, затем адрес с логином.
+- **Неизвестное имя пользователя Samba молча превращает в гостя** (`map to guest = Bad User` в `smb.conf`): так открывается `public` без пароля. Опечатка в логине даёт гостевую сессию без ошибки.
 
 ### Time Machine (SMB)
 
@@ -566,7 +570,8 @@ compose). Работает как gateway мессенджеров: бот са�
 
 | Уровень    | Домен              | Протокол | Механизм                       |
 | ---------- | ------------------ | -------- | ------------------------------ |
-| Локальный  | `*.home.local`     | HTTP     | mDNS через Avahi (системный)   |
+| Локальный  | `home.local`       | HTTP, SMB | mDNS через Avahi (системный). Видит любое устройство в LAN |
+| Локальный  | `*.home.local`     | HTTP     | Wildcard в AdGuard Home → `192.168.1.41`. Avahi поддомены не объявляет, DNS роутера их не знает. Резолвят только клиенты AdGuard: сам сервер и устройства с включённым Tailscale (проверено 2026-12-23: `100.100.100.100` отвечает, `192.168.1.1` — нет) |
 | Локальный  | `*.1218217.xyz`    | HTTPS    | Split-horizon DNS (AdGuard Home) + Let's Encrypt (Cloudflare DNS challenge). Только для клиентов AdGuard, сейчас это сам сервер; остальные домашние устройства идут через Cloudflare — см. «Домашний доступ к `*.1218217.xyz`» |
 | Внешний    | `*.1218217.xyz`    | HTTPS    | Cloudflare Tunnel → Authelia    |
 
@@ -577,7 +582,7 @@ compose). Работает как gateway мессенджеров: бот са�
 - **HTTP Basic Auth** — общий middleware `basic-auth@docker` (определён на контейнере traefik, креды в `.env` → `BASIC_AUTH_USERS`). Для feed-клиентов (OPDS/подкасты: `opds`, `opml`, `ytpod`), которые не проходят SSO-редирект Authelia — подписка через `user:pass@host`
 - **Cloudflared** — Cloudflare Tunnel для внешнего доступа. В Cloudflare: SSL mode = Flexible, Always Use HTTPS = ON
 - **AdGuard Home** — DNS + блокировка рекламы + split-horizon для локального HTTPS
-- **Avahi** — mDNS для `*.home.local` (системный сервис, не Docker)
+- **Avahi** — mDNS для имени `home.local` и анонсов сервисов (системный сервис, не Docker). Поддомены `*.home.local` — в AdGuard
 - **Tailscale** — mesh VPN (WireGuard) для удалённого SSH-доступа к хосту. Host-сервис, не Docker (как NUT). См. раздел «Tailscale» ниже
 
 ### Домашний доступ к `*.1218217.xyz`
