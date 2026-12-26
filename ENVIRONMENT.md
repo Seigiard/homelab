@@ -365,6 +365,7 @@ docker exec -e RESTIC_PASSWORD -e RESTIC_REPOSITORY backrest restic snapshots --
 - **Адрес Samba — `home.local` или `192.168.1.41`.** Имя `home.local` объявляет Avahi, его видит любое устройство в LAN. Имена `*.home.local` (в том числе Web-домены в таблице) отдаёт только AdGuard — см. «Доменная модель».
 - **Логин в адресе обязателен: `smb://yuliia@home.local/yuliia`.** Пока на Mac смонтирована `public` под гостем, он открывает и остальные шары сервера гостем и пароль не спрашивает. Личная шара отвечает гостю отказом, а Finder показывает «There was a problem connecting to the server». В `docker logs samba` это строка `guest user (from session setup) not permitted to access this share`. Лечение на Mac: `diskutil unmount force /Volumes/public`, затем адрес с логином.
 - **Неизвестное имя пользователя Samba молча превращает в гостя** (`map to guest = Bad User` в `smb.conf`): так открывается `public` без пароля. Опечатка в логине даёт гостевую сессию без ошибки.
+- **`server multi channel support = no` в `smb.conf` не убирать.** smbd в контейнере видит только адрес моста Docker (`172.18.0.x`) и объявляет его клиентам как свой интерфейс. Mac после сна переподключается по этому адресу и показывает «Server connections interrupted» (2026-12-26). Проверка на Mac: `smbutil multichannel -a` → `Multichannel ON: no`.
 
 ### Time Machine (SMB)
 
